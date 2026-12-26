@@ -1,0 +1,6 @@
+[[scatter]]
+prefab = "frostwood:frost_pine"
+per_hectare = 6
+ground = ["core:grass", "core:stone"]
+min_height = 28.0   # metres
+min_gap = 5.0

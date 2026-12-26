@@ -1,0 +1,22 @@
+[package]
+name = "tp_sim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tp_core.workspace = true
+tp_break.workspace = true
+tp_cells.workspace = true
+tp_physics.workspace = true
+tp_data.workspace = true
+tp_worldgen.workspace = true
+tp_beasts.workspace = true
+tp_save.workspace = true
+glam.workspace = true
+serde.workspace = true
+postcard.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

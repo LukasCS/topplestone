@@ -1,0 +1,12 @@
+# Things that can be thrown or placed.
+
+[[item]]
+key = "blast_jar"
+name = "Blast jar"
+kind = "thrown"
+fuse = 2.5
+
+[item.effect]
+shape = "ball"
+radius = 3.0
+power = 100

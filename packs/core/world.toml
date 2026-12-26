@@ -1,0 +1,33 @@
+# What grows and lies on a new island. per_hectare counts hectares of the whole island.
+
+[[scatter]]
+prefab = "oak"
+per_hectare = 14
+ground = ["grass"]
+max_height = 30.0
+min_gap = 4.5
+
+[[scatter]]
+prefab = "oak_tall"
+per_hectare = 7
+ground = ["grass"]
+max_height = 26.0
+min_gap = 5.0
+
+[[scatter]]
+prefab = "oak_small"
+per_hectare = 12
+ground = ["grass"]
+min_gap = 3.0
+
+[[scatter]]
+prefab = "bush"
+per_hectare = 40
+ground = ["grass"]
+min_gap = 1.5
+
+[[scatter]]
+prefab = "boulder"
+per_hectare = 9
+ground = ["grass", "stone", "sand"]
+min_gap = 3.0

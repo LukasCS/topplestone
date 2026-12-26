@@ -1,0 +1,16 @@
+# The anchor is 2 voxels above the bottom, so a part lies in the ground.
+anchor = [0, 2, 0]
+
+[[ball]]
+center = [0, 2, 0]
+radius = 4.2
+mat = "stone"
+[[ball]]
+center = [3, 1, 2]
+radius = 3.0
+mat = "stone"
+only_empty = true
+[[ball]]
+center = [-2, 1, -2]
+radius = 2.6
+mat = "dark_stone"

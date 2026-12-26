@@ -1,0 +1,21 @@
+anchor = [1, 0, 1]
+
+[[box]]
+min = [0, 0, 0]
+size = [2, 13, 2]
+mat = "oak_log"
+[[ball]]
+center = [1, 14, 1]
+radius = 5.2
+mat = "leaves"
+only_empty = true
+[[ball]]
+center = [3, 17, 0]
+radius = 3.4
+mat = "leaves"
+only_empty = true
+[[ball]]
+center = [-2, 11, 2]
+radius = 3.0
+mat = "leaves"
+only_empty = true

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Topplestone</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #17161a; color: #faf2e0;
+               font: 17px/1.5 ui-monospace, Consolas, Menlo, monospace; }
+  #stage { position: fixed; inset: 0; }
+  #game { display: block; width: 100%; height: 100%; outline: none; }
+  #cover { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px;
+           background: linear-gradient(#5d9be0, #b9dcf2 62%, #7cb84c 62%, #4f7f33); overflow: auto; }
+  #card { width: min(620px, 100%); padding: 30px 34px; background: rgba(23, 22, 26, .88);
+          border: 2px solid rgba(255, 242, 217, .2); border-radius: 6px; }
+  h1 { margin: 0; font-size: clamp(28px, 7vw, 46px); letter-spacing: .06em; color: #ffd9b0; }
+  .line { margin: 0 0 18px; color: #ff9e57; }
+  p { margin: 12px 0; }
+  button { margin: 14px 0 4px; padding: 12px 34px; font: inherit; font-size: 20px; color: #17161a;
+           background: #ff9e57; border: 0; border-radius: 4px; cursor: pointer; }
+  button:hover, button:focus-visible { background: #ffc08c; }
+  button:disabled { background: #8c857b; cursor: default; }
+  .bar { height: 10px; margin: 16px 0; background: #39343a; border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #ff9e57; }
+  .small { font-size: 14px; color: #cfc6b4; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" tabindex="0"></canvas></div>
+<div id="cover">
+  <main id="card">
+    <h1>Topplestone</h1>
+    <p class="line">Topple theirs. Raise yours.</p>
+    <div id="hello">
+      <p>An island where everything breaks and falls, and where everything can be built with.</p>
+      <p>You need a keyboard and a mouse. The game takes the mouse while you play; Esc gives it back.</p>
+      <button id="start">Start</button>
+      <p class="small">This version cannot save: when you close the page, your island is gone. The island is smaller
+        than in the desktop version.</p>
+    </div>
+    <div id="wait" hidden>
+      <p id="step" role="status">Loading ...</p>
+      <div class="bar"><i id="done"></i></div>
+    </div>
+    <div id="problem" role="alert" hidden>
+      <p id="why"></p>
+      <p id="what"></p>
+    </div>
+    <noscript><p>The game needs JavaScript. Please switch it on and load the page again.</p></noscript>
+  </main>
+</div>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const show = (id) => { for (const part of ["hello", "wait", "problem"]) $(part).hidden = part !== id; };
+  let running = false;
+
+  function problem(why, what) {
+    $("why").textContent = why;
+    $("what").textContent = what;
+    $("cover").hidden = false;
+    show("problem");
+  }
+
+  const BROWSERS = "Topplestone runs in Chrome or Edge from version 113 on, in Safari from version 26 on, "
+    + "and in Firefox from version 141 on under Windows. Please update your browser or try one of these.";
+
+  // Is there WebGPU, and does it give us a graphics card?
+  async function noWebGpu() {
+    if (!window.isSecureContext) {
+      return ["This page was not opened over a safe connection, so the browser does not let it draw.",
+              "Open it with https, or from localhost."];
+    }
+    if (!navigator.gpu) return ["Your browser does not have WebGPU, which the game needs for drawing.", BROWSERS];
+    let card = null;
+    try { card = await navigator.gpu.requestAdapter(); } catch { /* the same as no card */ }
+    if (!card) {
+      return ["Your browser has WebGPU, but it found no graphics card that it may use.",
+              "Switch on hardware acceleration in the settings of the browser, or update the graphics driver. "
+              + BROWSERS];
+    }
+    return null;
+  }
+
+  // Loads the program and shows how far it is. Without a known size the bar stays empty.
+  async function load(url) {
+    const answer = await fetch(url);
+    if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+    const packed = answer.headers.get("Content-Encoding");
+    const all = packed ? 0 : Number(answer.headers.get("Content-Length") || 0);
+    const parts = [];
+    let got = 0;
+    for (const reader = answer.body.getReader();;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      got += value.length;
+      if (all) $("done").style.width = `${Math.min(100, got / all * 100)}%`;
+      $("step").textContent = `Loading ... ${(got / 1e6).toFixed(1)} MB`;
+    }
+    return new Blob(parts, { type: "application/wasm" }).arrayBuffer();
+  }
+
+  async function start() {
+    show("wait");
+    try {
+      const [game, code] = await Promise.all([import("./pkg/tp_game.js"), load("./pkg/tp_game_bg.wasm")]);
+      $("done").style.width = "100%";
+      $("step").textContent = "Making the island ... The first visit takes some seconds longer.";
+      // Let the browser draw these words before the work begins.
+      await new Promise((go) => setTimeout(go, 60));
+      running = true;
+      await game.default({ module_or_path: code });
+    } catch (e) {
+      // Bevy leaves its start function with this message; it is not an error.
+      if (String(e).includes("Using exceptions for control flow")) return;
+      console.error(e);
+      problem("The game could not be loaded.", "Check your connection and load the page again.");
+    }
+  }
+
+  window.addEventListener("topplestone-ready", () => {
+    $("cover").hidden = true;
+    $("game").focus();
+  });
+  const crashed = (e) => {
+    const text = String(e.message || e.reason || "");
+    if (!running || !/unreachable|RuntimeError|panicked|out of memory/i.test(text)) return;
+    running = false;
+    document.exitPointerLock?.();
+    problem("Something went wrong and the game stopped.", "Load the page again to start on a new island.");
+  };
+  window.addEventListener("error", crashed);
+  window.addEventListener("unhandledrejection", crashed);
+  // Right clicks and the keys of the game belong to the game.
+  $("game").addEventListener("contextmenu", (e) => e.preventDefault());
+
+  $("start").addEventListener("click", start, { once: true });
+  const why = await noWebGpu();
+  if (why) problem(...why);
+</script>
+</body>
+</html>

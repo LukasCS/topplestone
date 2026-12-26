@@ -1,0 +1,51 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [2, 0, 2]
+
+[[box]]
+min = [0, 0, 0]
+size = [4, 21, 4]
+mat = "oak_log"
+# branches
+[[box]]
+min = [4, 14, 1]
+size = [5, 2, 2]
+mat = "oak_log"
+[[box]]
+min = [-5, 16, 1]
+size = [5, 2, 2]
+mat = "oak_log"
+[[box]]
+min = [1, 17, 4]
+size = [2, 2, 5]
+mat = "oak_log"
+# crown
+[[ball]]
+center = [2, 24, 2]
+radius = 8.4
+mat = "leaves"
+only_empty = true
+[[ball]]
+center = [9, 19, 2]
+radius = 4.6
+mat = "leaves"
+only_empty = true
+[[ball]]
+center = [-5, 21, 2]
+radius = 4.8
+mat = "leaves"
+only_empty = true
+[[ball]]
+center = [2, 21, 9]
+radius = 4.6
+mat = "leaves"
+only_empty = true
+[[ball]]
+center = [3, 22, -5]
+radius = 5.0
+mat = "leaves"
+only_empty = true
+[[ball]]
+center = [1, 30, 3]
+radius = 5.0
+mat = "leaves"
+only_empty = true

@@ -1,0 +1,13 @@
+/target/
+/target-*/
+/web/pkg/
+/saves/
+/settings.toml
+/crash.txt
+/shots/
+*.log
+*.tmp
+# Planning files and working notes stay on this computer.
+/docs/
+/MISTAKES.md
+/STATUS.md

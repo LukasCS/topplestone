@@ -1,0 +1,313 @@
+# The materials of the base game. A mod can add its own, or change these with [[patch]].
+# reach = metres it can hang out sideways. grip = touching voxel pairs needed (1 to 16).
+
+[[material]]
+key = "grass"
+color_a = "#78b24a"
+color_b = "#68a23e"
+density = 1500
+toughness = 10
+reach = 2
+sound = "soft"
+
+[[material]]
+key = "dirt"
+color_a = "#8a6444"
+color_b = "#7a573b"
+density = 1500
+toughness = 10
+reach = 2
+sound = "soft"
+
+[[material]]
+key = "sand"
+kind = "grain"
+color_a = "#e6d096"
+color_b = "#dac184"
+density = 1600
+toughness = 8
+reach = 0
+grip = 1
+sound = "soft"
+
+[[material]]
+key = "gravel"
+kind = "grain"
+color_a = "#948d85"
+color_b = "#7b756f"
+density = 1600
+toughness = 8
+reach = 0
+grip = 1
+sound = "stone"
+
+[[material]]
+key = "clay"
+color_a = "#bc8062"
+color_b = "#ad7358"
+density = 1800
+toughness = 15
+reach = 3
+sound = "soft"
+
+[[material]]
+key = "stone"
+color_a = "#92929a"
+color_b = "#84848d"
+density = 2500
+toughness = 60
+reach = 6
+sound = "stone"
+
+[[material]]
+key = "dark_stone"
+color_a = "#575866"
+color_b = "#4c4d5a"
+density = 2900
+toughness = 80
+reach = 7
+sound = "stone"
+
+# The stone of the Topplestones.
+[[material]]
+key = "old_stone"
+color_a = "#bcb096"
+color_b = "#a89d85"
+density = 2400
+toughness = 50
+reach = 6
+sound = "stone"
+
+[[material]]
+key = "brick"
+color_a = "#b25a46"
+color_b = "#9d4c3b"
+density = 2000
+toughness = 55
+reach = 5
+sound = "stone"
+
+[[material]]
+key = "charcoal"
+color_a = "#2e2b2e"
+color_b = "#232124"
+density = 400
+toughness = 6
+reach = 2
+grip = 3
+sound = "wood"
+
+[[material]]
+key = "oak_log"
+color_a = "#765234"
+color_b = "#64442b"
+density = 700
+toughness = 30
+reach = 8
+grip = 3
+sound = "wood"
+burn = { seconds = 20, catch = 0.04, leaves = "charcoal" }
+
+[[material]]
+key = "planks"
+color_a = "#c69960"
+color_b = "#b48752"
+density = 600
+toughness = 25
+reach = 6
+grip = 3
+sound = "wood"
+burn = { seconds = 12, catch = 0.08 }
+
+[[material]]
+key = "leaves"
+color_a = "#4f9440"
+color_b = "#66a847"
+density = 100
+toughness = 3
+reach = 5
+grip = 1
+sound = "soft"
+burn = { seconds = 3, catch = 0.2 }
+
+[[material]]
+key = "thatch"
+color_a = "#d4b466"
+color_b = "#bd9a50"
+density = 150
+toughness = 4
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 4, catch = 0.25 }
+
+[[material]]
+key = "wool_white"
+color_a = "#eceae2"
+color_b = "#dedcd4"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "wool_red"
+color_a = "#c63430"
+color_b = "#b52d2a"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "wool_orange"
+color_a = "#e28430"
+color_b = "#d0782a"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "wool_yellow"
+color_a = "#ecca4c"
+color_b = "#dbb942"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "wool_green"
+color_a = "#549e58"
+color_b = "#4a8f4e"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "wool_blue"
+color_a = "#426ebe"
+color_b = "#3a63ac"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "wool_purple"
+color_a = "#8454a8"
+color_b = "#774b98"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "wool_black"
+color_a = "#302e34"
+color_b = "#27252b"
+density = 200
+toughness = 5
+reach = 3
+grip = 2
+sound = "soft"
+burn = { seconds = 5, catch = 0.12 }
+
+[[material]]
+key = "glass"
+color_a = "#cee8ec"
+color_b = "#c2e0e6"
+see_through = true
+density = 2500
+toughness = 8
+reach = 3
+grip = 3
+sound = "glass"
+
+[[material]]
+key = "iron"
+color_a = "#cbb4a2"
+color_b = "#a2a3ac"
+density = 7800
+toughness = 120
+reach = 14
+grip = 1
+sound = "metal"
+
+[[material]]
+key = "copper"
+color_a = "#d07e52"
+color_b = "#b86c48"
+density = 8900
+toughness = 90
+reach = 12
+grip = 1
+sound = "metal"
+
+[[material]]
+key = "ice"
+color_a = "#b0daf0"
+color_b = "#a2d0ea"
+see_through = true
+density = 900
+toughness = 12
+reach = 4
+grip = 3
+sound = "glass"
+
+[[material]]
+key = "lamp"
+color_a = "#ffe29a"
+color_b = "#ffd47c"
+glow = 1.0
+density = 1500
+toughness = 15
+reach = 3
+grip = 1
+sound = "glass"
+
+# Body parts of creatures. They can be built with like everything else.
+[[material]]
+key = "moss"
+color_a = "#6c8a3c"
+color_b = "#587632"
+density = 400
+toughness = 4
+reach = 2
+grip = 1
+sound = "soft"
+
+[[material]]
+key = "hide"
+color_a = "#9c7458"
+color_b = "#8d674e"
+density = 900
+toughness = 20
+reach = 3
+sound = "soft"
+
+[[material]]
+key = "bone"
+color_a = "#e8dcc0"
+color_b = "#dacdb0"
+density = 1700
+toughness = 30
+reach = 5
+grip = 2
+sound = "wood"

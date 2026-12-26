@@ -1,0 +1,166 @@
+# A calf-sized grazer with a mossy stone shell.
+# Numbers of the parts are creature voxels (voxel_m). x is left, y is up, +z is the front.
+# The middle of the feet is [0, 0, 0]. `joint` is the point a part turns around.
+key = "tumbleback"
+name = "Tumbleback"
+voxel_m = 0.0625
+width = 1.1
+height = 1.2
+mass = 180
+walk_speed = 1.0
+charge_speed = 8.0
+charge_seconds = 4.0
+curl_seconds = 2.0
+dizzy_seconds = 3.0
+alert_radius = 16.0
+ram_radius_voxels = 3.0
+ram_power = 70
+
+[[part]]
+name = "body"
+joint = [0, 9, 0]
+# the stone shell; the lower half is cut away again
+[[part.ball]]
+center = [0, 11, -5]
+radius = 8.2
+mat = "stone"
+[[part.ball]]
+center = [0, 12, -1]
+radius = 9.2
+mat = "stone"
+[[part.ball]]
+center = [0, 11, 3]
+radius = 8.0
+mat = "stone"
+[[part.box]]
+min = [-10, 0, -14]
+size = [20, 10, 28]
+mat = "core:air"
+# moss and stones on the back
+[[part.ball]]
+center = [-4, 18, -4]
+radius = 3.0
+mat = "moss"
+[[part.ball]]
+center = [4, 18, 2]
+radius = 2.8
+mat = "moss"
+[[part.ball]]
+center = [-3, 17, 5]
+radius = 2.2
+mat = "moss"
+[[part.ball]]
+center = [2, 20, -3]
+radius = 2.0
+mat = "moss"
+[[part.ball]]
+center = [0, 21, 1]
+radius = 1.8
+mat = "dark_stone"
+[[part.ball]]
+center = [5, 17, -7]
+radius = 2.0
+mat = "dark_stone"
+# the soft belly under the shell
+[[part.ball]]
+center = [0, 10, -4]
+radius = 6.6
+mat = "hide"
+only_empty = true
+[[part.ball]]
+center = [0, 10, 3]
+radius = 6.6
+mat = "hide"
+only_empty = true
+[[part.box]]
+min = [-1, 7, -15]
+size = [2, 3, 5]
+mat = "hide"
+
+[[part]]
+name = "head"
+joint = [0, 10, 9]
+[[part.ball]]
+center = [0, 11, 12]
+radius = 4.8
+mat = "hide"
+[[part.box]]
+min = [-3, 7, 14]
+size = [6, 4, 4]
+mat = "hide"
+[[part.box]]
+min = [-3, 13, 11]
+size = [6, 3, 4]
+mat = "stone"
+[[part.box]]
+min = [-5, 14, 11]
+size = [2, 4, 2]
+mat = "bone"
+[[part.box]]
+min = [3, 14, 11]
+size = [2, 4, 2]
+mat = "bone"
+[[part.box]]
+min = [-5, 11, 13]
+size = [2, 2, 2]
+mat = "wool_black"
+[[part.box]]
+min = [3, 11, 13]
+size = [2, 2, 2]
+mat = "wool_black"
+[[part.box]]
+min = [-2, 9, 18]
+size = [1, 1, 1]
+mat = "wool_black"
+[[part.box]]
+min = [1, 9, 18]
+size = [1, 1, 1]
+mat = "wool_black"
+
+[[part]]
+name = "leg_fl"
+joint = [4, 7, 4]
+[[part.box]]
+min = [2, 0, 2]
+size = [4, 8, 4]
+mat = "hide"
+[[part.box]]
+min = [2, 0, 2]
+size = [4, 2, 5]
+mat = "dark_stone"
+
+[[part]]
+name = "leg_fr"
+joint = [-4, 7, 4]
+[[part.box]]
+min = [-6, 0, 2]
+size = [4, 8, 4]
+mat = "hide"
+[[part.box]]
+min = [-6, 0, 2]
+size = [4, 2, 5]
+mat = "dark_stone"
+
+[[part]]
+name = "leg_bl"
+joint = [4, 7, -6]
+[[part.box]]
+min = [2, 0, -8]
+size = [4, 8, 4]
+mat = "hide"
+[[part.box]]
+min = [2, 0, -8]
+size = [4, 2, 5]
+mat = "dark_stone"
+
+[[part]]
+name = "leg_br"
+joint = [-4, 7, -6]
+[[part.box]]
+min = [-6, 0, -8]
+size = [4, 8, 4]
+mat = "hide"
+[[part.box]]
+min = [-6, 0, -8]
+size = [4, 2, 5]
+mat = "dark_stone"

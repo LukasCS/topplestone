@@ -1,0 +1,15 @@
+[[item]]
+key = "frost_jar"
+name = "Frost jar"
+kind = "thrown"
+fuse = 1.5
+
+[item.effect]
+shape = "ball"
+radius = 4.0
+power = 0
+puts_out_fire = true
+convert = [
+  { from = "core:water", to = "core:ice" },
+  { from = "core:sea", to = "core:ice" },
+]

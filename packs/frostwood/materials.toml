@@ -1,0 +1,29 @@
+# A tree that hardly burns and reaches far, and ice that makes bridges.
+
+[[material]]
+key = "frost_log"
+kind = "solid"
+color_a = "#9fc4d6"
+color_b = "#7ea9c2"
+density = 650
+toughness = 35
+reach = 16          # long bridges
+grip = 3
+sound = "wood"
+burn = { seconds = 60, catch = 0.02, leaves = "core:charcoal" }
+
+[[material]]
+key = "frost_needles"
+kind = "solid"
+color_a = "#dff3fb"
+color_b = "#b9dceb"
+density = 90
+toughness = 3
+reach = 5
+grip = 1
+glow = 0.15
+sound = "soft"
+
+[[patch]]           # change something from the base game
+target = "core:ice"
+reach = 8

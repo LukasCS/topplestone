@@ -1,0 +1,3 @@
+[build]
+# The computer is shared. Do not raise this while others build.
+jobs = 4

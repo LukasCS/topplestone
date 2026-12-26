@@ -1,0 +1,12 @@
+# Numbers are voxels (25 cm). y is up. The start point is the foot.
+anchor = [2, 0, 2]
+[[box]]
+min = [0, 0, 0]
+size = [4, 40, 4]
+mat = "frostwood:frost_log"
+[[cone]]
+center = [2, 14, 2]
+radius = 11
+height = 32
+mat = "frostwood:frost_needles"
+only_empty = true

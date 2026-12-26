@@ -1,0 +1,5 @@
+id = "frostwood"
+name = "Frostwood"
+version = "1.0.0"
+game = "0.1"
+needs = ["core"]

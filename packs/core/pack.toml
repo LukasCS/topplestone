@@ -1,0 +1,5 @@
+id = "core"
+name = "Topplestone"
+version = "0.1.0"
+game = "0.1"
+needs = []

@@ -180,10 +180,10 @@ try {
   await speed("title");
   await picture("2_title");
 
-  // "Play this island" is the first button. It is drawn by the game, so it is found by its place.
+  // "Free building" is the second button. It is drawn by the game, so it is found by its place.
   const size = await js("[innerWidth, innerHeight]");
   let plays = false;
-  for (let y = size[1] * 0.42; y < size[1] * 0.62 && !plays; y += 14) {
+  for (let y = size[1] * 0.545; y < size[1] * 0.58 && !plays; y += 14) {
     await click(size[0] / 2, y);
     plays = await until("document.pointerLockElement !== null", 0.35);
   }
@@ -218,6 +218,18 @@ try {
   await picture("6_blast");
   await speed("after the blast");
   await picture("7_after");
+  // The adventure on the same planet: pause, "Change to adventure" is the second button, then the bag.
+  await tap("Escape"); await wait(600);
+  await picture("8_pause");
+  await click(size[0] / 2, size[1] * 0.433);
+  await wait(1500);
+  await tap("Tab"); await wait(900);
+  await picture("9_bag");
+  await tap("Tab"); await wait(300);
+  await key("keyDown", "KeyW");
+  await speed("adventure");
+  await key("keyUp", "KeyW");
+  await picture("10_adventure");
   const gpu = await js("[...new Set(tpGpu)]");
   console.log(`memory of the program: ${(await js("tpMemory?.buffer.byteLength ?? 0") / 1e6).toFixed(0)} MB`);
   problems.push(...gpu.map((g) => "WebGPU: " + g));

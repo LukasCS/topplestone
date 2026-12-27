@@ -1,0 +1,173 @@
+# The Gloamer. Voxels of 6.25 cm; x is left, y is up, +z is the front, the feet are at 0.
+# The dark stone is its shell: blows on it do little until it breaks. The front is soft.
+# Only the shape is used from here. Behaviour stands in ../beasts.adv.
+key = "gloamer"
+name = "Gloamer"
+voxel_m = 0.0625
+width = 0.9
+height = 1.9
+mass = 120
+walk_speed = 2.2
+charge_speed = 5.2
+charge_seconds = 0
+curl_seconds = 0
+dizzy_seconds = 0
+alert_radius = 16
+ram_radius_voxels = 0
+ram_power = 0
+
+[[part]]
+name = "body"
+joint = [0, 14, 0]
+# the shell on the back
+[[part.ball]]
+center = [0, 18, -2]
+radius = 6.6
+mat = "core:dark_stone"
+[[part.cone]]
+center = [0, 23, -5]
+radius = 2.0
+height = 5
+mat = "core:dark_stone"
+[[part.cone]]
+center = [-4, 21, -5]
+radius = 1.7
+height = 5
+mat = "core:dark_stone"
+[[part.cone]]
+center = [4, 21, -5]
+radius = 1.7
+height = 5
+mat = "core:dark_stone"
+# the soft front
+[[part.ball]]
+center = [0, 17, 3]
+radius = 5.4
+mat = "core:wool_purple"
+[[part.ball]]
+center = [0, 12, 0]
+radius = 4.2
+mat = "core:wool_black"
+only_empty = true
+[[part.box]]
+min = [-1, 15, 7]
+size = [2, 4, 2]
+mat = "core:wool_black"
+
+[[part]]
+name = "head"
+joint = [0, 23, 1]
+[[part.ball]]
+center = [0, 26, 2]
+radius = 4.8
+mat = "core:dark_stone"
+[[part.box]]
+min = [-3, 23, 5]
+size = [6, 5, 2]
+mat = "core:wool_black"
+[[part.box]]
+min = [-3, 25, 7]
+size = [2, 2, 1]
+mat = "core:lamp"
+[[part.box]]
+min = [1, 25, 7]
+size = [2, 2, 1]
+mat = "core:lamp"
+[[part.cone]]
+center = [-4, 28, 1]
+radius = 1.8
+height = 6
+mat = "core:bone"
+[[part.cone]]
+center = [4, 28, 1]
+radius = 1.8
+height = 6
+mat = "core:bone"
+
+[[part]]
+name = "arm_l"
+joint = [7, 21, 0]
+[[part.box]]
+min = [6, 9, -1]
+size = [3, 13, 3]
+mat = "core:wool_black"
+[[part.ball]]
+center = [7.5, 21, 0.5]
+radius = 2.8
+mat = "core:dark_stone"
+[[part.box]]
+min = [5, 8, -2]
+size = [5, 6, 5]
+mat = "core:dark_stone"
+[[part.box]]
+min = [5, 6, 2]
+size = [1, 3, 1]
+mat = "core:bone"
+[[part.box]]
+min = [7, 5, 2]
+size = [1, 4, 1]
+mat = "core:bone"
+[[part.box]]
+min = [9, 6, 2]
+size = [1, 3, 1]
+mat = "core:bone"
+
+[[part]]
+name = "arm_r"
+joint = [-7, 21, 0]
+[[part.box]]
+min = [-9, 9, -1]
+size = [3, 13, 3]
+mat = "core:wool_black"
+[[part.ball]]
+center = [-7.5, 21, 0.5]
+radius = 2.8
+mat = "core:dark_stone"
+[[part.box]]
+min = [-10, 8, -2]
+size = [5, 6, 5]
+mat = "core:dark_stone"
+[[part.box]]
+min = [-10, 6, 2]
+size = [1, 3, 1]
+mat = "core:bone"
+[[part.box]]
+min = [-8, 5, 2]
+size = [1, 4, 1]
+mat = "core:bone"
+[[part.box]]
+min = [-6, 6, 2]
+size = [1, 3, 1]
+mat = "core:bone"
+
+[[part]]
+name = "leg_l"
+joint = [3, 11, 0]
+[[part.box]]
+min = [1, 0, -2]
+size = [4, 12, 4]
+mat = "core:wool_black"
+[[part.box]]
+min = [1, 0, -2]
+size = [4, 2, 6]
+mat = "core:dark_stone"
+[[part.box]]
+min = [1, 5, 1]
+size = [4, 3, 2]
+mat = "core:dark_stone"
+
+[[part]]
+name = "leg_r"
+joint = [-3, 11, 0]
+[[part.box]]
+min = [-5, 0, -2]
+size = [4, 12, 4]
+mat = "core:wool_black"
+[[part.box]]
+min = [-5, 0, -2]
+size = [4, 2, 6]
+mat = "core:dark_stone"
+[[part.box]]
+min = [-5, 5, 1]
+size = [4, 3, 2]
+mat = "core:dark_stone"

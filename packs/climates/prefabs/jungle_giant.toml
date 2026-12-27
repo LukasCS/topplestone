@@ -1,0 +1,128 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [3, 0, 3]
+
+[[box]]
+min = [0, 0, 0]
+size = [7, 52, 7]
+mat = "giant_log"
+[[box]]
+min = [7, 0, 2]
+size = [1, 12, 3]
+mat = "giant_log"
+[[box]]
+min = [8, 0, 2]
+size = [1, 9, 3]
+mat = "giant_log"
+[[box]]
+min = [9, 0, 2]
+size = [1, 6, 3]
+mat = "giant_log"
+[[box]]
+min = [10, 0, 2]
+size = [1, 4, 3]
+mat = "giant_log"
+[[box]]
+min = [11, 0, 2]
+size = [1, 2, 3]
+mat = "giant_log"
+[[box]]
+min = [-1, 0, 2]
+size = [1, 12, 3]
+mat = "giant_log"
+[[box]]
+min = [-2, 0, 2]
+size = [1, 9, 3]
+mat = "giant_log"
+[[box]]
+min = [-3, 0, 2]
+size = [1, 6, 3]
+mat = "giant_log"
+[[box]]
+min = [-4, 0, 2]
+size = [1, 4, 3]
+mat = "giant_log"
+[[box]]
+min = [-5, 0, 2]
+size = [1, 2, 3]
+mat = "giant_log"
+[[box]]
+min = [2, 0, 7]
+size = [3, 12, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, 8]
+size = [3, 9, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, 9]
+size = [3, 6, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, 10]
+size = [3, 4, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, 11]
+size = [3, 2, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, -1]
+size = [3, 12, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, -2]
+size = [3, 9, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, -3]
+size = [3, 6, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, -4]
+size = [3, 4, 1]
+mat = "giant_log"
+[[box]]
+min = [2, 0, -5]
+size = [3, 2, 1]
+mat = "giant_log"
+[[box]]
+min = [7, 38, 2]
+size = [8, 3, 3]
+mat = "giant_log"
+[[ball]]
+center = [17, 41, 3]
+radius = 7.5
+mat = "giant_leaves"
+only_empty = true
+[[box]]
+min = [-8, 42, 2]
+size = [8, 3, 3]
+mat = "giant_log"
+[[ball]]
+center = [-10, 45, 3]
+radius = 7.5
+mat = "giant_leaves"
+only_empty = true
+[[box]]
+min = [2, 34, 7]
+size = [3, 3, 9]
+mat = "giant_log"
+[[ball]]
+center = [3, 38, 18]
+radius = 7.0
+mat = "giant_leaves"
+only_empty = true
+[[box]]
+min = [2, 45, -8]
+size = [3, 3, 8]
+mat = "giant_log"
+[[ball]]
+center = [3, 48, -10]
+radius = 7.0
+mat = "giant_leaves"
+only_empty = true
+[[ball]]
+center = [3, 56, 3]
+radius = 11.5
+mat = "giant_leaves"
+only_empty = true

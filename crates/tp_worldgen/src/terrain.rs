@@ -109,6 +109,20 @@ impl Pond {
     }
 }
 
+/// Ground of the pond, its bank and the way through it: the first free layer, and the layer
+/// that a neighbour can lean on. `None` for all other places.
+pub fn pond_column(pond: &Pond, cell: IVec2) -> Option<(i32, i32)> {
+    if let Some(floor) = pond.floor(cell) {
+        Some((floor, pond.level))
+    } else if pond.notch(cell) {
+        Some((pond.level - POND_DEPTH, pond.level - POND_DEPTH))
+    } else if pond.bank(cell) {
+        Some((pond.level + 2, pond.level + 2))
+    } else {
+        None
+    }
+}
+
 /// What the generator knows about one place of the ground.
 #[derive(Copy, Clone)]
 pub struct Column {
@@ -355,7 +369,7 @@ pub fn heights(land: &Land<'_>, mats: &Mats, size: IVec2) -> Heights {
     Heights { size, columns }
 }
 
-fn column(land: &Land<'_>, mats: &Mats, cell: IVec2, p: Vec2, top: i32, drop: i32) -> Column {
+pub fn column(land: &Land<'_>, mats: &Mats, cell: IVec2, p: Vec2, top: i32, drop: i32) -> Column {
     let seed = land.seed;
     let pond = land.pond;
     let dark = 44 + (hills(seed, p, 24.0, 90) * 24.0) as i32;
@@ -428,6 +442,11 @@ fn column(land: &Land<'_>, mats: &Mats, cell: IVec2, p: Vec2, top: i32, drop: i3
 }
 
 impl Column {
+    /// Surface, soil below it and the layers of that soil.
+    pub fn ground(&self) -> (Mat, Mat, i32) {
+        (self.surface, self.soil, self.soil_depth)
+    }
+
     /// The material of this column at layer `y`, without structures.
     pub fn at(&self, mats: &Mats, y: i32) -> Mat {
         if y >= self.top {

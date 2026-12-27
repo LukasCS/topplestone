@@ -6,24 +6,32 @@
 //! 1. commands (their voxels are in [`StepOut::bricks`] of the same step),
 //! 2. on a world tick: sand, water, fire; blasts; damage to pieces; break rules; new pieces;
 //!    the flowers of a raised Heart,
-//! 3. thrown jars,
+//! 3. thrown jars, the adventure rules, the walking stone, the contraptions,
 //! 4. physics of the pieces, then the player and the creatures,
 //! 5. impacts and landings,
-//! 6. the goal.
+//! 6. the goal,
+//! 7. on a world tick: the scripts of the mods. What they want is done at once.
 //!
 //! Every voxel change goes through [`edits::Log`], because four readers need it: the break
 //! rules, the sand and water rules, the physics and the drawing. They read at different times.
 
+mod addons;
 mod blasts;
 mod creatures;
 mod edits;
+pub mod explorer;
 mod goal;
 mod hands;
 mod impact;
+mod life;
+mod machines;
+mod mods;
 mod pieces;
 mod player;
+mod powers;
 mod saving;
 pub mod scenes;
+mod strider;
 mod tools;
 mod types;
 mod undo;
@@ -35,19 +43,25 @@ use tp_beasts::Beast;
 use tp_break::ReachMap;
 use tp_cells::CellState;
 use tp_core::{
-    BlockShape, BodyId, Down, Fixture, Hit, Mat, MatTable, SupportView, VoxelGrid, Walker, voxel_center,
+    BlockShape, BodyId, Fixture, Hit, Mat, MatTable, SupportView, VoxelGrid, Walker, WorldInfo,
 };
 use tp_physics::{Bodies, PhysOut};
 
+pub use addons::Addons;
 pub use blasts::{BLASTS_PER_TICK, MAX_ITEMS};
-pub use goal::{QUAKE_RADIUS, QUAKE_SECONDS, RAISE_HEIGHT, WAKE_DROP};
+pub use goal::{Heart, QUAKE_RADIUS, QUAKE_SECONDS, RAISE_HEIGHT, WAKE_DROP};
 pub use hands::MAX_CARRY;
+pub use machines::{MachineCommand, REST_NAME};
 pub use pieces::MAX_WAITING;
 pub use tools::REACH_M;
 pub use tp_break::Quake;
 pub use tp_data::PackSet;
-pub use tp_save::{SaveData, SaveError};
-pub use tp_worldgen::{Landmarks, WorldSize};
+pub use tp_core::Caps;
+pub use tp_save::{self, SaveData, SaveError};
+pub use tp_adventure::{self, Mode};
+pub use tp_contraption;
+pub use tp_script;
+pub use tp_worldgen::{self, Landmarks, PlanetSize, WorldKind, WorldSize};
 pub use types::*;
 pub use undo::MAX_UNDO;
 
@@ -78,8 +92,16 @@ pub struct Sim {
     undo: undo::Undo,
     tools: tools::Tools,
     held: Option<Held>,
+    hearts: Vec<Heart>,
     round: goal::Round,
     goal: Goal,
+    /// The Topplestone that walks, and its body.
+    strider: Option<(tp_beasts::Strider, BodyId)>,
+    machines: tp_contraption::Machines,
+    addons: Addons,
+    life: life::Life,
+    mods: mods::Mods,
+    powers: powers::Powers,
     player: Walker,
     legs: player::Legs,
     look: Vec3,
@@ -94,15 +116,18 @@ pub struct Sim {
 
 impl Sim {
     pub fn new(cfg: SimConfig, packs: PackSet) -> Sim {
-        let (world, marks) = tp_worldgen::generate(cfg.seed, cfg.size, &packs);
+        let (world, marks) = tp_worldgen::generate_world(cfg.seed, cfg.world, &packs);
         Sim::with_world(cfg, packs, world, marks)
     }
 
     /// A simulation in any world: tests, scenes and later the workshop of modders. Places in
     /// `marks` that do not exist can stay at their default values.
     pub fn with_world(cfg: SimConfig, packs: PackSet, world: VoxelGrid, marks: Landmarks) -> Sim {
-        let player = Walker::player(marks.player);
-        let heart = marks.stones.first().map(|s| s.heart);
+        let mut player = Walker::player(marks.player);
+        if world.info().is_planet() {
+            player.up = world.info().up_at(player.pos);
+        }
+        let addons = Addons::builtin(&packs);
         let mut sim = Sim {
             reach: ReachMap::new(&world, &packs.mats),
             cells: CellState::new(cfg.caps),
@@ -118,11 +143,15 @@ impl Sim {
             undo: undo::Undo::default(),
             tools: tools::Tools::default(),
             held: None,
-            round: goal::Round::new(&world, &packs.mats, &marks, heart),
-            goal: Goal {
-                heart: heart.map_or(HeartState::None, |at| HeartState::Asleep { at }),
-                ..Goal::default()
-            },
+            hearts: goal::hearts_of(&world, &marks),
+            round: goal::Round::new(&world, &packs.mats, &marks),
+            goal: Goal::default(),
+            strider: None,
+            machines: tp_contraption::Machines::new(addons.parts.clone()),
+            life: life::Life::new(&addons, &cfg, marks.player),
+            mods: mods::Mods::new(&addons, cfg.seed),
+            powers: powers::Powers::default(),
+            addons,
             look: (marks.player_look - player.eye()).normalize_or(Vec3::X),
             fixtures: marks.fixtures.clone(),
             player,
@@ -139,6 +168,8 @@ impl Sim {
         for (name, feet) in sim.marks.creatures.clone() {
             sim.add_beast(&name, feet);
         }
+        sim.show_goal();
+        sim.start_life();
         sim
     }
 
@@ -153,11 +184,17 @@ impl Sim {
         for c in cmds {
             self.command(c, out);
         }
+        self.mods_hear(out, 0, tp_script::Who::Player);
+        let heard = out.events.len();
         self.steps += 1;
-        if self.steps.is_multiple_of(STEPS_PER_TICK) {
+        let tick = self.steps.is_multiple_of(STEPS_PER_TICK);
+        if tick {
             self.tick(out);
         }
         self.move_items();
+        self.live(out);
+        self.walk_stone(out);
+        self.run_machines(out);
 
         let mut walkers = Vec::with_capacity(1 + self.beasts.len());
         walkers.push(self.player);
@@ -169,6 +206,7 @@ impl Sim {
         self.log.phys.clear();
         self.move_player(out);
         self.move_beasts(out);
+        self.haul();
 
         self.impacts(&phys, out);
         for &id in &phys.lost {
@@ -179,6 +217,10 @@ impl Sim {
         }
         self.phys = phys;
         self.goal_step(out);
+        self.mods_hear(out, heard, tp_script::Who::World);
+        if tick {
+            self.run_mods(out);
+        }
 
         out.bricks.extend(&self.log.bricks);
         self.touched.append(&mut self.log.bricks);
@@ -201,9 +243,6 @@ impl Sim {
         self.bodies_hit_beasts();
     }
 
-    fn down(&self, at: Vec3) -> Down {
-        tp_core::down_at(self.world.info(), at)
-    }
 
     // ---- reading, for the window, tests and saves ----
 
@@ -305,14 +344,20 @@ impl Sim {
         &self.got
     }
 
-    /// Middle of the Heart in the world, wherever it is. `None` = no Heart or lost.
+    /// Middle of the Heart that the player is busy with, wherever it is. `None` = no Heart or
+    /// lost.
     pub fn heart_place(&self) -> Option<Vec3> {
-        let middle = Vec3::splat(tp_core::VOXEL_M);
-        match self.goal.heart {
-            HeartState::Asleep { at } => Some(tp_core::voxel_corner(at) + middle),
+        self.busy_heart().and_then(|i| self.heart_at(i))
+    }
+
+    /// Middle of one Heart in the world.
+    pub fn heart_at(&self, i: usize) -> Option<Vec3> {
+        match self.hearts.get(i)?.state {
+            HeartState::Asleep { at } => Some(hands::heart_middle(self.world.info(), at)),
             HeartState::Falling { body, at } => {
                 let (pos, rot) = self.bodies.pose(body);
-                Some(pos + rot * (tp_core::voxel_corner(at) + middle))
+                let info = *self.bodies.piece(body)?.grid.info();
+                Some(pos + rot * hands::heart_middle(&info, at))
             }
             HeartState::Awake { body } => Some(self.bodies.center(body)),
             HeartState::Lost { .. } | HeartState::None => None,
@@ -344,12 +389,16 @@ impl Sim {
                 best = Some(Aim { target: Target::Beast(b.number), hit });
             }
         }
+        if let Some((distance, id)) = self.critter_on_ray(from, look, far) {
+            let hit = Hit { voxel: IVec3::ZERO, normal: IVec3::ZERO, distance, mat: Mat::AIR };
+            best = Some(Aim { target: Target::Critter(id), hit });
+        }
         best
     }
 
     /// Safety colours of the blocks around a point.
     pub fn support_view(&self, center: Vec3) -> SupportView {
-        let min_leaf = tp_core::voxel_at(center) / 4 - 16;
+        let min_leaf = self.world.info().voxel_at(center) / 4 - 16;
         self.reach.view(&self.world, &self.packs.mats, min_leaf, UVec3::splat(SupportView::MAX_SIZE))
     }
 
@@ -374,8 +423,7 @@ impl Sim {
     /// True when nothing moves by itself any more: no falling piece, no waiting work, no
     /// moving sand or water, no fire. A kept body (the awake Heart) does not count.
     pub fn calm(&self) -> bool {
-        let heart = matches!(self.goal.heart, HeartState::Awake { .. }) as usize;
-        self.bodies.len() <= heart
+        self.bodies.len() <= self.kept_bodies()
             && !self.reach.busy()
             && self.pieces.waiting() == 0
             && self.cells.active() == 0
@@ -390,15 +438,56 @@ impl Sim {
         self.reach.refresh(&self.world, &self.packs.mats);
     }
 
-    /// The most common material of some voxels, and their middle.
-    fn describe(voxels: impl Iterator<Item = (IVec3, Mat)>) -> Option<(Vec3, Mat, u32)> {
+    /// Takes over the parts of the packs that `tp_data` does not read: adventure rules,
+    /// contraptions and scripts. A new `Sim` has those that are built in.
+    pub fn set_addons(&mut self, addons: Addons) {
+        self.machines.set_defs(addons.parts.clone());
+        self.mods.take(&addons);
+        self.addons = addons;
+        self.ready_life();
+    }
+
+    pub fn addons(&self) -> &Addons {
+        &self.addons
+    }
+
+    /// The most common material of some voxels of the world, and their middle.
+    fn describe(&self, voxels: impl Iterator<Item = (IVec3, Mat)>) -> Option<(Vec3, Mat, u32)> {
+        let info = self.world.info();
         let (mut sum, mut n, mut each) = (Vec3::ZERO, 0u32, [0u32; 256]);
         for (v, m) in voxels {
-            sum += voxel_center(v);
+            sum += info.center(v);
             n += 1;
             each[m.0 as usize] += 1;
         }
         let most = (0..256).rev().max_by_key(|&i| each[i])?;
         (n > 0).then(|| (sum / n as f32, Mat(most as u8), n))
     }
+}
+
+/// A step from a voxel to its neighbour as a unit vector in the metres of the same grid.
+pub fn way_of(info: &WorldInfo, v: IVec3, step: IVec3) -> Vec3 {
+    if !info.is_planet() && !matches!(info.shape, tp_core::WorldShape::Patch(_)) {
+        return step.as_vec3();
+    }
+    let f = info.frame(v);
+    // A side of a voxel stands at a right angle to the two other ways, also where the ways
+    // themselves are askew.
+    let out = match step.abs().max_position() {
+        0 => f.y.cross(f.z) * step.x as f32,
+        1 => f.y * step.y as f32,
+        _ => f.x.cross(f.y) * step.z as f32,
+    };
+    out.normalize_or(step.as_vec3())
+}
+
+/// The reverse for a free direction: how much of it goes along x, y and z of the addresses at
+/// this voxel. The length does not matter.
+pub fn along_grid(info: &WorldInfo, v: IVec3, dir: Vec3) -> Vec3 {
+    if !info.is_planet() && !matches!(info.shape, tp_core::WorldShape::Patch(_)) {
+        return dir;
+    }
+    let f = info.frame(v);
+    let m = glam::Mat3::from_cols(f.x, f.y, f.z);
+    if m.determinant().abs() < 1e-9 { dir } else { m.inverse() * dir }
 }

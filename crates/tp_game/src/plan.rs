@@ -1,7 +1,7 @@
 //! Where a block or a whole wall would go, and how safely it would stand. Changes nothing.
 
 use bevy::math::{IVec3, Vec3};
-use tp_core::{BlockShape, Down, Hit, Mat, SupportView, VOXEL_M, voxel_at};
+use tp_core::{BlockShape, Down, Hit, Mat, SupportView, VOXEL_M, VoxelGrid, WorldInfo, WorldShape, voxel_corner};
 use tp_sim::{Aim, Sim, Target};
 
 /// Longest edge of a stroke, in blocks.
@@ -13,12 +13,40 @@ pub fn free_voxel(sim: &Sim, aim: &Aim, eye: Vec3, look: Vec3) -> Option<(IVec3,
         Target::World(_) if aim.hit.normal != IVec3::ZERO => (aim.hit.before(), aim.hit.normal),
         // In front of a loose piece: the world does not know its sides.
         Target::Body(..) => {
-            let at = voxel_at(eye + look * (aim.hit.distance - 0.1));
+            let at = sim.world().info().voxel_at(eye + look * (aim.hit.distance - 0.1));
             (at, -sim.world().down_at(at).step())
         }
         _ => return None,
     };
-    sim.world().contains(at).then_some((at, normal))
+    // On the planet the voxel in front can belong to the next face: its true address counts.
+    let (at, turn) = sim.world().info().canon_turned(at)?;
+    sim.world().contains(at).then(|| (at, turn.dir(normal)))
+}
+
+/// A grid with these voxels of the world and the place where it lies exactly on them. On the
+/// planet it is bent like the ground there. Used for previews, so nothing has to be true yet.
+pub fn grid_of(info: &WorldInfo, voxels: impl Iterator<Item = (IVec3, Mat)>) -> Option<(VoxelGrid, Vec3)> {
+    let mut all: Vec<(IVec3, Mat)> = voxels.filter_map(|(v, m)| Some((info.canon(v)?, m))).collect();
+    if let WorldShape::Planet(shape) = &info.shape {
+        let mut leaves: Vec<IVec3> = all.iter().map(|v| v.0 >> 2).collect();
+        leaves.sort_unstable_by_key(|l| l.to_array());
+        leaves.dedup();
+        let (patch, size) = shape.patch_around(leaves.iter().copied())?;
+        let mut g = VoxelGrid::patch(patch, (size + 1) / 2);
+        for (v, m) in all {
+            if let Some((v, _)) = patch.from_home(v) {
+                g.set(v, m);
+            }
+        }
+        return Some((g, patch.home_point().as_vec3()));
+    }
+    let first = all.first()?.0;
+    let (lo, hi) = all.iter().fold((first, first), |b, v| (b.0.min(v.0), b.1.max(v.0)));
+    let mut g = VoxelGrid::for_voxels(hi - lo + 1);
+    all.drain(..).for_each(|(v, m)| {
+        g.set(v - lo, m);
+    });
+    Some((g, voxel_corner(lo)))
 }
 
 /// `turn` for `BlockShape::mask`. The back of a stair points away from the player, plus the
@@ -68,15 +96,33 @@ impl Stroke {
         self.across == down.axis()
     }
 
-    /// Follows the view: the far corner is where the view meets the plane.
-    pub fn follow(&mut self, eye: Vec3, look: Vec3) {
+    /// Follows the view: the far corner is where the view meets the plane. A plane of the planet
+    /// is bent, so the view is followed in small steps, on both kinds of world.
+    pub fn follow(&mut self, info: &WorldInfo, eye: Vec3, look: Vec3) {
+        let at = |t: f32| (info.address(eye + look * t) / 4.0).as_vec3();
         let plane = self.from[self.across] as f32 + 0.5;
-        let toward = look[self.across];
-        let t = (plane - eye[self.across]) / toward;
-        if toward.abs() < 1e-4 || !(0.0..80.0).contains(&t) {
+        let gap = |t: f32| at(t)[self.across] - plane;
+        let mut last = (0.0, gap(0.0));
+        let mut found = None;
+        for k in 1..=160 {
+            let t = k as f32 * 0.5;
+            let now = gap(t);
+            // On another face of the planet the numbers jump: that is no crossing.
+            if last.1 * now <= 0.0 && (last.1 - now).abs() < 4.0 {
+                found = Some((last, t));
+                break;
+            }
+            last = (t, now);
+        }
+        let Some(((mut a, side), mut b)) = found else { return };
+        for _ in 0..12 {
+            let middle = (a + b) * 0.5;
+            if gap(middle) * side > 0.0 { a = middle } else { b = middle }
+        }
+        let p = at(b).floor().as_ivec3();
+        if (p - self.from).abs().max_element() > MAX_STROKE * 4 {
             return;
         }
-        let p = (eye + look * t).floor().as_ivec3();
         let most = IVec3::splat(MAX_STROKE - 1);
         self.to = p.clamp(self.from - most, self.from + most);
         self.to[self.across] = self.from[self.across];
@@ -148,9 +194,11 @@ pub fn looks_at(eye: Vec3, look: Vec3, p: Vec3, near: f32) -> bool {
     along > 0.0 && (eye + look * along).distance(p) < near
 }
 
-/// Middle of the free voxel, for things that are put down.
-pub fn middle(v: IVec3) -> Vec3 {
-    (v.as_vec3() + 0.5) * VOXEL_M
+/// The view and the point that it meets, counted along the grid at this voxel. Blocks are turned
+/// by the grid, and on the planet the grid lies another way at each place.
+pub fn along(info: &WorldInfo, v: IVec3, look: Vec3, point: Vec3) -> (Vec3, Vec3) {
+    let look = tp_sim::along_grid(info, v, look).normalize_or(look);
+    (look, info.address(point).as_vec3() * VOXEL_M)
 }
 
 #[cfg(test)]
@@ -163,23 +211,48 @@ mod tests {
         let packs = PackSet::builtin();
         let w = tp_core::testkit::flat(&packs.mats, tp_core::glam::UVec3::splat(32), 32);
         let marks = Landmarks { player: Vec3::new(32.0, 8.0, 32.0), ..Landmarks::default() };
-        let cfg = SimConfig { size: WorldSize::Test, ..SimConfig::default() };
-        Robot::with(Sim::with_world(cfg, packs, w, marks))
+        Robot::with(Sim::with_world(SimConfig::island(1, WorldSize::Test), packs, w, marks))
     }
 
     #[test]
     fn game_stroke_follows_the_view() {
+        let info = *VoxelGrid::for_voxels(IVec3::splat(64)).info();
         let mut s = Stroke::new(IVec3::new(10, 8, 10), IVec3::Y, 0);
         let eye = Vec3::new(10.5, 10.5, 5.5);
-        s.follow(eye, (Vec3::new(14.5, 8.5, 12.5) - eye).normalize());
+        s.follow(&info, eye, (Vec3::new(14.5, 8.5, 12.5) - eye).normalize());
         assert_eq!((s.lo(), s.hi()), (IVec3::new(10, 8, 10), IVec3::new(14, 8, 12)));
         // Looking at the sky keeps the last corner.
-        s.follow(eye, Vec3::Y);
+        s.follow(&info, eye, Vec3::Y);
         assert_eq!(s.hi(), IVec3::new(14, 8, 12));
         s.other_plane();
         assert_eq!((s.across, s.size()), (2, IVec3::ONE));
-        s.follow(eye, (Vec3::new(500.0, 100.0, 10.5) - eye).normalize());
+        s.follow(&info, eye, (Vec3::new(500.0, 100.0, 10.5) - eye).normalize());
         assert!(s.size().max_element() <= MAX_STROKE);
+    }
+
+    /// On each face of the planet a stroke ends under the crosshair, and its preview lies where
+    /// the world will have the blocks.
+    #[test]
+    fn game_stroke_on_the_planet() {
+        let shape = tp_sim::PlanetSize::Test.shape();
+        let info = *VoxelGrid::planet(shape).info();
+        for face in 0..6 {
+            let n = shape.face / 2;
+            let home = |x: i32, z: i32| shape.atlas(face, IVec3::new(n + x, shape.natural_sea() + 8, n + z)) >> 2;
+            let from = home(4, 4);
+            let up = info.up_at(info.center(from * 4));
+            let to = home(24, 12);
+            let eye = info.center(from * 4) + up * 4.0;
+            let mut s = Stroke::new(from, IVec3::Y, 0);
+            let end = (info.center(to * 4 + 1) + info.center(to * 4 + 2)) * 0.5;
+            s.follow(&info, eye, (end - eye).normalize());
+            assert_eq!((s.lo(), s.hi()), (from.min(to), from.max(to)), "face {face}");
+            let v = to * 4 + IVec3::new(3, 0, 2);
+            let (g, at) = grid_of(&info, [(v, Mat::RUBBLE), (from * 4, Mat::RUBBLE)].into_iter()).unwrap();
+            assert_eq!(g.solid_count(), 2);
+            let near = |p: Vec3| g.filled().any(|f| (at + g.info().center(f.0)).distance(p) < 0.01);
+            assert!(near(info.center(v)) && near(info.center(from * 4)), "face {face}");
+        }
     }
 
     #[test]

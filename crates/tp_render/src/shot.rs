@@ -26,6 +26,8 @@ pub struct Shot {
     pub height: u32,
     pub eye: Vec3,
     pub look_at: Vec3,
+    /// `None` = away from the ground.
+    pub up: Option<Vec3>,
     /// View from top to bottom, in degrees.
     pub view_degrees: f32,
     /// Pictures to draw before the one that is saved, so that all uploads are done.
@@ -39,6 +41,7 @@ impl Default for Shot {
             height: 720,
             eye: Vec3::new(-10.0, 20.0, -10.0),
             look_at: Vec3::ZERO,
+            up: None,
             view_degrees: 70.0,
             warm_up: 30,
         }
@@ -144,6 +147,7 @@ impl Studio {
     /// Draws one picture after `shot.warm_up` others. `each` is called before every one.
     pub fn draw(&mut self, shot: &Shot, mut each: impl FnMut(&mut World)) -> Result<Picture, String> {
         let (width, height) = (shot.width.clamp(1, 8192), shot.height.clamp(1, 8192));
+        let away = shot.up.unwrap_or_else(|| self.scene().up(shot.eye));
         let world = self.app.world_mut();
         let mut target = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
         target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
@@ -154,7 +158,7 @@ impl Studio {
         }
         // Straight down has no upward direction of its own: take another one.
         let ahead = (shot.look_at - shot.eye).normalize_or(Vec3::NEG_Z);
-        let up = if ahead.y.abs() > 0.999 { Vec3::X } else { Vec3::Y };
+        let up = if ahead.dot(away).abs() > 0.999 { away.cross(away.zxy()).normalize_or(Vec3::X) } else { away };
         world.spawn((
             ShotCamera,
             VoxelCamera,

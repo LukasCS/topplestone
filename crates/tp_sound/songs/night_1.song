@@ -1,0 +1,45 @@
+-- The main tune in the dark: the same steps, three notes lower.
+song   Little Lamps
+when   night
+tempo  56
+beats  4
+end    slow
+
+part tune   = glass/piano, loud 0.58, side 0.1, octave 1, layer tune, room 0.65
+part harp   = harp, loud 0.26, side -0.35, from E3, room 0.5
+part pad    = strings, loud 0.087, from E3, room 0.6
+part bass   = bass, loud 0.24, from E2, room 0.15
+part flute  = flute, loud 0.12, side 0.45, layer glow, room 0.7
+part stones = stones, loud 0.21, side -0.5, layer glow, room 0.6
+part choir  = choir, loud 0.08, from E3, hearts 2, room 0.7
+part drum  = drum, loud 1.56, from C2, layer drums, room 0.4
+part low   = cello, loud 0.56, from E2, layer drums
+part brass = horn, loud 0.46, side 0.2, from E3, layer power, room 0.5
+
+section A
+chords | Em | Bm/D | C | Am7 | Em/G | Am7 | C | B7sus4 |
+tune   | B3 E4 G4:2 | F#4:3 D4 | C4 E4 G4 B4 | C5:3 B4 | B4 G4 E4:2 | E4 G4 A4:2 | G4 F#4 E4 C4 | F#4:4 |
+harp   | 1:0.5 3:0.5 5:3 | . 3 4 . |
+pad    | .:4 | .:4 | *:4 | *:4 |
+bass   | b:4 |
+flute  | .:4 | .:4 | .:4 | . . E5:2 | .:4 | .:4 | .:4 | . . F#5:2 |
+stones | . . . B4 | .:4 | .:4 | . . . A4 | .:4 | .:4 | .:4 | . E5 B4 . |
+choir  | *:4 |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+section Z
+chords | Em | Bm/D | C | Am7 | Em/B | C | D | Em |
+tune   | B3 E4 G4:2 | F#4:3 B4 | E4 G4 C5:2 | E5:3 C5 | B4:2 G4:2 | G4 F#4 E4 C4 | F#4:2 D4:2 | E4:4 |
+harp   | 1:0.5 3:0.5 5:3 | . 3 4 . |
+pad    | *:4 |
+bass   | b:4 |
+flute  | .:4 | .:4 | .:4 | .:4 | . . G5 B5 | E5:4 | .:4 | .:4 |
+stones | .:4 | .:4 | .:4 | .:4 | . . . E5 | .:4 | .:4 | . . B4 E5 |
+choir  | *:4 |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+play A Z A Z

@@ -4,6 +4,7 @@
 //!
 //! A surface is: air voxels in one layer that hang together and have fresh water right below.
 
+use crate::flow::canon;
 use crate::{CellState, Class};
 use glam::IVec3;
 use tp_core::{Edits, Mat, VoxelGrid};
@@ -64,7 +65,8 @@ pub(crate) fn run(w: &mut VoxelGrid, s: &mut CellState, e: &mut Edits) -> usize 
             let v = area[i];
             i += 1;
             for n in [v + a, v - a, v + b, v - b] {
-                if !w.contains(n) || seen.contains(n) {
+                let Some(n) = canon(w, n) else { continue };
+                if seen.contains(n) {
                     continue;
                 }
                 match (s.class(w.get(n)), s.class(w.get(n + d.step()))) {
@@ -91,9 +93,9 @@ pub(crate) fn run(w: &mut VoxelGrid, s: &mut CellState, e: &mut Edits) -> usize 
         if moves == 0 {
             continue;
         }
-        nearest_first(&mut drops, &high);
+        nearest_first(w, &mut drops, &high);
         drops.truncate(moves);
-        nearest_first(&mut high, &drops);
+        nearest_first(w, &mut high, &drops);
         for (from, to) in high.into_iter().zip(drops) {
             let (m, to) = (w.get(from), to + d.step());
             if w.get(to).is_air() {
@@ -109,14 +111,17 @@ pub(crate) fn run(w: &mut VoxelGrid, s: &mut CellState, e: &mut Edits) -> usize 
 
 /// Sorts by the distance to the middle of the other places. Whole numbers only, so that every
 /// computer gets the same order.
-fn nearest_first(list: &mut [IVec3], other: &[IVec3]) {
+fn nearest_first(w: &VoxelGrid, list: &mut [IVec3], other: &[IVec3]) {
+    // Over a seam of the planet the addresses say nothing about distances. There places count,
+    // in millimetres.
+    let place = |v: &IVec3| {
+        let v = if w.info().is_planet() { (w.info().center(*v) * 1000.0).as_ivec3() } else { *v };
+        v.to_array().map(|x| x as i64)
+    };
     let n = other.len() as i64;
-    let middle = other.iter().fold([0i64; 3], |sum, v| {
-        let v = v.to_array();
-        [sum[0] + v[0] as i64, sum[1] + v[1] as i64, sum[2] + v[2] as i64]
-    });
+    let middle = other.iter().map(place).fold([0i64; 3], |s, v| [s[0] + v[0], s[1] + v[1], s[2] + v[2]]);
     list.sort_by_cached_key(|v| {
-        let v = v.to_array();
-        (0..3).map(|i| (v[i] as i64 * n - middle[i]).pow(2)).sum::<i64>()
+        let v = place(v);
+        (0..3).map(|i| (v[i] * n - middle[i]) as i128).map(|d| d * d).sum::<i128>()
     });
 }

@@ -1,0 +1,113 @@
+# What grows and lies on the planet. The ground says which climate: every climate has its own.
+# per_hectare counts hectares of fitting ground. Heights are metres, the sea lies at 16.
+
+[[scatter]]
+prefab = "cactus"
+per_hectare = 22
+ground = ["core:sand"]
+min_height = 18.5
+min_gap = 4.0
+
+[[scatter]]
+prefab = "cactus_ball"
+per_hectare = 26
+ground = ["core:sand"]
+min_height = 18.0
+min_gap = 2.0
+
+[[scatter]]
+prefab = "cactus"
+per_hectare = 30
+ground = ["red_rock"]
+min_height = 18.5
+min_gap = 4.0
+
+[[scatter]]
+prefab = "palm"
+per_hectare = 60
+ground = ["core:sand"]
+min_height = 16.2
+max_height = 17.9
+min_gap = 4.0
+
+[[scatter]]
+prefab = "jungle_giant"
+per_hectare = 26
+ground = ["lush_grass"]
+min_gap = 8.0
+
+[[scatter]]
+prefab = "jungle_tree"
+per_hectare = 70
+ground = ["lush_grass"]
+min_gap = 3.5
+
+[[scatter]]
+prefab = "fern"
+per_hectare = 220
+ground = ["lush_grass"]
+min_gap = 1.2
+
+[[scatter]]
+prefab = "mushroom"
+per_hectare = 26
+ground = ["lush_grass"]
+min_gap = 3.0
+
+[[scatter]]
+prefab = "snow_pine"
+per_hectare = 60
+ground = ["snow"]
+max_height = 48.0
+min_gap = 4.0
+
+[[scatter]]
+prefab = "snow_drift"
+per_hectare = 30
+ground = ["snow"]
+min_gap = 2.5
+
+[[scatter]]
+prefab = "ice_spike"
+per_hectare = 26
+ground = ["snow", "core:ice"]
+min_gap = 3.0
+
+[[scatter]]
+prefab = "dead_tree"
+per_hectare = 30
+ground = ["ash"]
+min_gap = 5.0
+
+[[scatter]]
+prefab = "basalt_columns"
+per_hectare = 22
+ground = ["ash", "basalt"]
+min_gap = 4.0
+
+[[scatter]]
+prefab = "ember_rock"
+per_hectare = 20
+ground = ["ash"]
+min_gap = 4.0
+
+[[scatter]]
+prefab = "coral_fan"
+per_hectare = 220
+ground = ["reef"]
+max_height = 15.4
+min_gap = 1.6
+
+[[scatter]]
+prefab = "coral_ball"
+per_hectare = 160
+ground = ["reef"]
+max_height = 15.4
+min_gap = 1.6
+
+[[scatter]]
+prefab = "coral_tubes"
+per_hectare = 160
+ground = ["reef"]
+max_height = 15.4
+min_gap = 1.6

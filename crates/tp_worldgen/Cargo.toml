@@ -9,9 +9,14 @@ publish.workspace = true
 tp_core.workspace = true
 tp_data.workspace = true
 glam.workspace = true
+serde.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon.workspace = true
 
 [dev-dependencies]
+tp_beasts.workspace = true
+tp_break.workspace = true
+tp_cells.workspace = true
+tp_physics.workspace = true
 proptest.workspace = true

@@ -19,6 +19,9 @@ tp_worldgen = { path = "crates/tp_worldgen" }
 tp_beasts = { path = "crates/tp_beasts" }
 tp_save = { path = "crates/tp_save" }
 tp_sound = { path = "crates/tp_sound" }
+tp_contraption = { path = "crates/tp_contraption" }
+tp_adventure = { path = "crates/tp_adventure" }
+tp_script = { path = "crates/tp_script" }
 tp_sim = { path = "crates/tp_sim" }
 tp_render = { path = "crates/tp_render" }
 

@@ -4,7 +4,7 @@ use crate::edits::olds;
 use crate::{Event, Sim, StepOut};
 use glam::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
-use tp_core::{BodyId, Cause, Change, Crush, Edits, Mat, VOXEL_M, voxel_at};
+use tp_core::{BodyId, Cause, Change, Crush, Edits, Mat, VOXEL_M};
 use tp_physics::{BodyHit, PhysOut, Struck};
 
 /// Steps after a blast in which new pieces still get its push and its name.
@@ -82,9 +82,12 @@ impl Sim {
             if h.energy > LOUD {
                 self.noises.push(h.at);
             }
+            self.mods_hit(h.body, h.energy);
             if h.other == Struck::Player {
-                if h.speed > BONK_SPEED && self.bodies.mass(h.body) > BONK_MASS {
-                    let up = self.player.down.up();
+                let mass = self.bodies.mass(h.body);
+                if h.speed > BONK_SPEED && mass > BONK_MASS {
+                    let up = self.player.up;
+                    self.hurt_by_piece(mass, h.speed, h.normal);
                     self.bonk(-h.normal * (h.speed * 0.6).min(7.0) + up * 2.0, out);
                 }
                 continue;
@@ -118,12 +121,12 @@ impl Sim {
         {
             return out.small(Event::HeartHit { at: h.at });
         }
-        let inside = voxel_at(h.at - h.normal * 0.1);
+        let inside = self.world.info().voxel_at(h.at - h.normal * 0.1);
         let mut mat = self.world.get(inside);
         if h.other != Struck::World || !self.packs.mats.is_solid(mat) {
             let (pos, rot) = self.bodies.pose(h.body);
             let local = rot.inverse() * (h.at + h.normal * 0.1 - pos);
-            mat = self.bodies.piece(h.body).map_or(Mat::RUBBLE, |p| p.grid.get(voxel_at(local)));
+            mat = self.bodies.piece(h.body).map_or(Mat::RUBBLE, |p| p.grid.get(p.grid.info().voxel_at(local)));
             if mat.is_air() {
                 mat = Mat::RUBBLE;
             }
@@ -139,12 +142,12 @@ impl Sim {
 
     /// Breaks the world at a contact. Returns how much speed the body keeps, if it broke
     /// something. `normal` points out of the world.
-    fn crush_world(&mut self, c: &Crush, normal: Vec3, out: &mut StepOut) -> Option<f32> {
-        let mats = &self.packs.mats;
+    pub(crate) fn crush_world(&mut self, c: &Crush, normal: Vec3, out: &mut StepOut) -> Option<f32> {
         let mut e = Edits::new();
-        let plan = tp_break::crush(&self.world, mats, c);
+        let plan = tp_break::crush(&self.world, &self.packs.mats, c);
         e.apply(&mut self.world, &plan);
-        let (at, mat, voxels) = Sim::describe(olds(&e.changes))?;
+        let (at, mat, voxels) = self.describe(olds(&e.changes))?;
+        let mats = &self.packs.mats;
         let tough = e.changes.iter().map(|c| mats.toughness(c.old) as f32).sum::<f32>() / voxels as f32;
         out.small(Event::Broke { at, mat, voxels });
         self.goal.toppled += voxels as u64;
@@ -152,7 +155,7 @@ impl Sim {
         let radius = c.radius_voxels * VOXEL_M;
         let behind = (1..=6).filter(|&k| {
             let p = c.at - normal * (radius + k as f32 * VOXEL_M);
-            mats.is_solid(self.world.get(voxel_at(p)))
+            mats.is_solid(self.world.get(self.world.info().voxel_at(p)))
         });
         let backed = behind.count() >= 5;
         self.impact.remember(c.at, radius + 2.0, Cause::Impact, self.steps);
@@ -174,9 +177,9 @@ impl Sim {
             }
             changes.sort_unstable_by_key(|c| c.at.to_array());
             changes.dedup_by_key(|c| c.at);
-            let (pos, rot) = self.bodies.pose(id);
-            if let Some((at, mat, voxels)) = Sim::describe(olds(&changes)) {
-                out.small(Event::Broke { at: pos + rot * at, mat, voxels });
+            if let Some((_, mat, voxels)) = self.describe(olds(&changes)) {
+                let at = changes.iter().map(|c| self.body_point(id, c.at)).sum::<Vec3>() / changes.len() as f32;
+                out.small(Event::Broke { at, mat, voxels });
             }
             self.damage_body(id, &changes, out);
         }
@@ -187,11 +190,12 @@ impl Sim {
         for id in self.bodies.ids() {
             let Some((lo, hi)) = self.bodies.bounds(id) else { continue };
             let middle = (lo + hi) * 0.5;
-            let down = tp_core::down_at(self.world.info(), middle).dir();
+            let info = self.world.info();
+            let down = -info.up_at(middle);
             let low = middle + down * ((hi - lo) * 0.5 * down.abs()).element_sum();
             let wet = [low - down * VOXEL_M, middle]
                 .into_iter()
-                .find(|&p| self.packs.mats.is_liquid(self.world.get(voxel_at(p))));
+                .find(|&p| self.packs.mats.is_liquid(self.world.get(info.voxel_at(p))));
             match wet {
                 Some(at) => {
                     if self.impact.wet.insert(id) && self.bodies.velocity(id).0.dot(down) > 2.0 {

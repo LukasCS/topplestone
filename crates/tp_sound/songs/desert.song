@@ -1,0 +1,58 @@
+-- Heat, a long way to go, and an old song about water.
+song   Dry Wells
+when   day desert
+tempo  63
+beats  4
+end    slow
+
+part tune   = lute, loud 0.63, side 0.1, layer tune, room 0.45
+part flute  = flute, loud 0.17, side -0.35, layer glow, room 0.65
+part drone  = cello, loud 0.30, side -0.1, from E2, room 0.4
+part air    = strings, loud 0.11, from E3, room 0.6
+part frame  = frame, loud 0.30, side 0.25, room 0.4
+part shaker = shaker, loud 0.43, side -0.5, layer glow, room 0.4
+part glass  = glass, loud 0.24, side 0.5, from E5, hearts 2, room 0.7
+part drum  = drum, loud 1.53, from C2, layer drums, room 0.4
+part low   = cello, loud 0.56, from E2, layer drums
+part brass = horn, loud 0.46, side 0.2, from E3, layer power, room 0.5
+
+section Intro
+chords | E5 | E5 |
+drone  | b:4 | _:4 |
+air    | *:4 | _:4 |
+frame  | . . . x? | x . x?:0.5 x?:0.5 . |
+
+section A
+chords | E5 | E5 | F | E5 | Dm | E5 | F | E |
+tune   | B4:1.5 A4:0.5 G#4:2 | . E4:0.5 F4:0.5 G#4:0.5 A4:0.5 B4 | C5:1.5 A4:0.5 F4:2 | E4:4 | D5:1.5 A4:0.5 F4:2 | G#4:0.5 A4:0.5 B4:3 | C5 B4:0.5 A4:0.5 A4:2 | G#4:2 E4:2 |
+flute  | .:4 | .:4 | .:4 | . . B5:1.5 C6:0.5 | A5:4 | .:4 | .:4 | . . B5:2 |
+drone  | b:4 |
+air    | *:4 |
+frame  | x:1.5 x?:0.5 x?:0.5 x?:0.5 x | x . x?:0.5 x?:0.5 . |
+shaker /0.5 | . x? . x . x? . x |
+glass  | 1 . . . | .:4 |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+section B
+chords | Am | E5 | F | E | Am | Dm | F | E |
+tune   | E5:1.5 D5:0.5 C5:2 | B4:4 | A4 C5 F5:2 | E5:3 D5:0.5 B4:0.5 | C5 B4:0.5 A4:0.5 E4:2 | F4 A4 D5:2 | C5:1.5 B4:0.5 A4:2 | G#4 F4 E4:2 |
+flute  | .:4 | . . E5 G#5 | .:4 | .:4 | .:4 | .:4 | .:4 | .:4 |
+drone  | b:4 |
+air    | *:4 |
+frame  | x:1.5 x?:0.5 x?:0.5 x?:0.5 x | x . x?:0.5 x?:0.5 . |
+shaker /0.5 | . x? . x . x? . x |
+glass  | .:4 | 1 . . . |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+section End
+chords | F | E5 |
+tune   | C5:1.5 A4:0.5 F4:2 | E4:4 |
+drone  | b:4 | b:4 |
+air    | *:4 | *:4 |
+frame  | x:1.5 x?:0.5 x? . | x? . . . |
+
+play Intro A B A End

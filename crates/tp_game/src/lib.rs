@@ -21,6 +21,7 @@ pub mod icons;
 pub mod juice;
 pub mod menu;
 pub mod models;
+pub mod pages;
 pub mod places;
 pub mod plan;
 pub mod play;
@@ -28,8 +29,10 @@ pub mod settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shots;
 pub mod sounds;
+pub mod things;
 pub mod view;
 pub mod web;
+pub mod work;
 
 use bevy::prelude::*;
 use bevy::ui_widgets::TextInputPlugin;
@@ -44,9 +47,13 @@ pub use shots::tools_without_window;
 /// All parts of the game that need no window. Needs `VoxelRenderPlugin`, images and input.
 #[derive(Clone, Debug, Default)]
 pub struct GamePlugin {
-    /// Fixed seed for the first island. `None` = a new one every time.
+    /// Fixed seed for the first world. `None` = a new one every time.
     pub seed: Option<u64>,
-    pub size: Option<tp_sim::WorldSize>,
+    /// `None` = the round planet, as large as this machine can take it.
+    pub world: Option<tp_sim::WorldKind>,
+    /// Keep the waiting page until the graphics card has all its programs. Only for a window:
+    /// at the very first start that takes a while, and the world cannot be seen before.
+    pub veil: bool,
     /// Folder with `packs`, `saves` and the settings. `None` = nothing is read or written.
     pub places: Option<places::Places>,
 }
@@ -99,7 +106,7 @@ pub fn run() {
             .disable::<TextInputPlugin>(),
     )
     .add_plugins(VoxelRenderPlugin)
-    .add_plugins(GamePlugin { places, ..default() })
+    .add_plugins(GamePlugin { places, veil: true, ..default() })
     .add_systems(Startup, |mut commands: Commands| {
         commands.spawn((VoxelCamera, IsDefaultUiCamera, view::Eye));
     })

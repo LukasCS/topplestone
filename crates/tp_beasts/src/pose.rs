@@ -10,6 +10,7 @@
 use crate::{Beast, Mood, WINDUP_SECONDS};
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
+use tp_core::sides_of;
 use tp_data::{CreaturePart, CreatureDef};
 
 /// Metres of one full cycle of the legs.
@@ -37,9 +38,9 @@ impl Beast {
     /// World pose (corner and turn) of each part, in the order of `def.parts`.
     /// Ready for `VoxelScene::set_pose`.
     pub fn poses(&self, def: &CreatureDef) -> Vec<(Vec3, Quat)> {
-        let up = self.walker.down.up();
+        let up = self.walker.up;
         let forward = (self.facing - up * self.facing.dot(up))
-            .normalize_or(self.walker.down.sides()[0].as_vec3());
+            .normalize_or(sides_of(up)[0]);
         let base = Quat::from_mat3(&Mat3::from_cols(up.cross(forward), up, forward)).normalize();
         let bend = self.bend(def);
         let middle = Vec3::new(0.0, def.height * 0.5, 0.0);
@@ -115,7 +116,7 @@ impl Beast {
 }
 
 fn level_speed(beast: &Beast) -> f32 {
-    let up = beast.walker.down.up();
+    let up = beast.walker.up;
     let v = beast.walker.vel;
     (v - up * v.dot(up)).length()
 }

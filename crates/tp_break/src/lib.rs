@@ -11,6 +11,10 @@
 //!   Liquids and air hold nothing.
 //! - Nothing here changes the world, except `take_out`.
 //!
+//! - Every leaf (1 m block) that this crate hands out has its true address. On the planet the
+//!   functions also understand addresses beside a face. There the lowest block takes the place
+//!   of bedrock: it holds everything that is connected to it, but it can be broken.
+//!
 //! How the rules read in detail:
 //! - Balance runs only where voxels lost their footing. Placing a block never tips anything,
 //!   because the preview of the builder shows only Reach. A quake is the exception.
@@ -30,6 +34,7 @@ mod blast;
 mod checks;
 mod flood;
 mod leafmap;
+mod near;
 mod parts;
 mod reader;
 mod rules;
@@ -119,24 +124,29 @@ impl ReachMap {
         }
     }
 
+    fn is_for(&self, w: &VoxelGrid) -> bool {
+        self.spans.size == w.size_leaves() && self.spans.near == near::Near::of(w.info())
+    }
+
     /// Call this instead of `after_edit` for voxels that a landed body wrote into the world.
     /// They become "just held" and no rule runs on them until the next edit near them.
     pub fn settle(&mut self, w: &VoxelGrid, t: &MatTable, landed: &[Change]) {
         let r = Reader::new(w, t);
-        if self.spans.size != w.size_leaves() {
+        if !self.is_for(w) {
             *self = ReachMap::new(w, t);
         }
         for c in landed.iter().filter(|c| w.contains(c.at) && w.get(c.at) == c.new) {
             if !r.is_solid(c.new) && !r.is_grain(c.new) {
                 continue;
             }
-            let leaf = c.at >> 2;
+            let Some(at) = w.info().canon(c.at) else { continue };
+            let leaf = at >> 2;
             if r.is_solid(c.new) {
                 self.spans.pin(leaf);
             }
             match self.waiting.landed.last_mut() {
-                Some(l) if l.0 == leaf => l.1 |= bits::bit(c.at),
-                _ => self.waiting.landed.push((leaf, bits::bit(c.at))),
+                Some(l) if l.0 == leaf => l.1 |= bits::bit(at),
+                _ => self.waiting.landed.push((leaf, bits::bit(at))),
             }
         }
     }
@@ -157,17 +167,19 @@ impl ReachMap {
     /// ground. `None` = no solids, or not held. If the solids of a block are in several
     /// parts that do not touch, the worst one counts.
     pub fn span(&self, leaf: IVec3) -> Option<u8> {
-        self.spans.worst(leaf)
+        self.spans.worst(self.spans.near.canon(leaf).0)
     }
 
     /// How safe a block is, or would be if it were placed now: 0 = safe, 254 = at the limit,
     /// 255 = it would fall. For the preview of the builder. Voxels of `mask` that are already
     /// taken by solids or grains are left out.
     pub fn level_if_placed(&self, w: &VoxelGrid, t: &MatTable, leaf: IVec3, mask: u64, m: Mat) -> u8 {
-        if self.spans.size != w.size_leaves() {
+        if !self.is_for(w) {
             return 0;
         }
         let r = Reader::new(w, t);
+        let (leaf, turn) = r.near.canon(leaf);
+        let mask = turn.mask(mask);
         self.spans.level_with(&mut Infos::new(&r), leaf, mask, m)
     }
 
@@ -182,8 +194,8 @@ impl ReachMap {
             for z in 0..s.z {
                 for x in 0..s.x {
                     let leaf = min_leaf + IVec3::new(x, y, z);
-                    levels.push(if self.spans.size == w.size_leaves() {
-                        self.spans.view_level(&mut infos, leaf)
+                    levels.push(if self.is_for(w) {
+                        self.spans.view_level(&mut infos, r.near.canon(leaf).0)
                     } else {
                         SupportView::NOTHING
                     });
@@ -214,7 +226,7 @@ pub fn after_edit(
     mood: Quake,
 ) -> Vec<Loose> {
     let mood = Mood(mood);
-    if reach.spans.size != w.size_leaves() {
+    if !reach.is_for(w) {
         *reach = ReachMap::new(w, t);
     }
     if e.is_empty() && !reach.busy() && mood == reach.spans.mood {

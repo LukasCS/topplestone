@@ -1,0 +1,151 @@
+# The cart that a tame Tumbleback pulls. Voxels of 6.25 cm; +z is the front with the shaft.
+# It is not a creature; the numbers below are only there because the reader wants them.
+key = "cart"
+name = "Cart"
+voxel_m = 0.0625
+width = 1.4
+height = 1.2
+mass = 60
+walk_speed = 0
+charge_speed = 0
+charge_seconds = 0
+curl_seconds = 0
+dizzy_seconds = 0
+alert_radius = 0
+ram_radius_voxels = 0
+ram_power = 0
+
+[[part]]
+name = "body"
+joint = [0, 9, 0]
+# floor and walls
+[[part.box]]
+min = [-9, 9, -14]
+size = [18, 2, 28]
+mat = "core:planks"
+[[part.box]]
+min = [-9, 11, -14]
+size = [1, 6, 28]
+mat = "core:planks"
+[[part.box]]
+min = [8, 11, -14]
+size = [1, 6, 28]
+mat = "core:planks"
+[[part.box]]
+min = [-9, 11, -14]
+size = [18, 5, 1]
+mat = "core:planks"
+[[part.box]]
+min = [-9, 11, 13]
+size = [18, 6, 1]
+mat = "core:planks"
+# posts and rims
+[[part.box]]
+min = [-10, 9, -15]
+size = [2, 9, 2]
+mat = "core:oak_log"
+[[part.box]]
+min = [8, 9, -15]
+size = [2, 9, 2]
+mat = "core:oak_log"
+[[part.box]]
+min = [-10, 9, 13]
+size = [2, 9, 2]
+mat = "core:oak_log"
+[[part.box]]
+min = [8, 9, 13]
+size = [2, 9, 2]
+mat = "core:oak_log"
+[[part.box]]
+min = [-10, 17, -15]
+size = [2, 1, 30]
+mat = "core:oak_log"
+[[part.box]]
+min = [8, 17, -15]
+size = [2, 1, 30]
+mat = "core:oak_log"
+# axle and shafts
+[[part.box]]
+min = [-13, 7, -2]
+size = [26, 2, 2]
+mat = "core:oak_log"
+[[part.box]]
+min = [-9, 9, 14]
+size = [2, 2, 24]
+mat = "core:oak_log"
+[[part.box]]
+min = [7, 9, 14]
+size = [2, 2, 24]
+mat = "core:oak_log"
+
+[[part]]
+name = "wheel_l"
+joint = [12, 8, -1]
+[[part.box]]
+min = [11, 0, -4]
+size = [2, 16, 6]
+mat = "core:oak_log"
+[[part.box]]
+min = [11, 5, -9]
+size = [2, 6, 16]
+mat = "core:oak_log"
+[[part.box]]
+min = [11, 2, -7]
+size = [2, 12, 12]
+mat = "core:oak_log"
+[[part.box]]
+min = [11, 3, -6]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [11, 9, -6]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [11, 3, 0]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [11, 9, 0]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [11, 7, -2]
+size = [3, 2, 2]
+mat = "core:copper"
+
+[[part]]
+name = "wheel_r"
+joint = [-12, 8, -1]
+[[part.box]]
+min = [-13, 0, -4]
+size = [2, 16, 6]
+mat = "core:oak_log"
+[[part.box]]
+min = [-13, 5, -9]
+size = [2, 6, 16]
+mat = "core:oak_log"
+[[part.box]]
+min = [-13, 2, -7]
+size = [2, 12, 12]
+mat = "core:oak_log"
+[[part.box]]
+min = [-13, 3, -6]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [-13, 9, -6]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [-13, 3, 0]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [-13, 9, 0]
+size = [2, 4, 4]
+mat = "core:air"
+[[part.box]]
+min = [-14, 7, -2]
+size = [3, 2, 2]
+mat = "core:copper"

@@ -1,0 +1,65 @@
+# All single numbers of the adventure. Leave a line out and the usual number is used.
+
+[health]
+max = 100
+safe_fall = 12.7        # metres per second that do not hurt: a fall of 4 m
+fall_hurt = 5.0         # damage for each metre per second above
+fall_breaks = 20.0      # from this speed on the ground breaks under the feet
+soft_share = 0.35       # share of the damage on soft ground
+soft = ["#soft"]
+breath_seconds = 20
+drown_hurt = 8          # per second without air
+fire_hurt = 7           # per second in the fire
+heals = 0.8             # per second when well fed and left alone
+heal_wait = 6           # seconds after a blow
+mercy = 0.45            # seconds between two blows that count
+faint_drops = 1.0       # share of the materials that stays where you fell
+
+[food]
+lasts_seconds = 2400    # 40 minutes from full to empty
+well_fed = 30           # above this you heal
+empty_speed = 0.8       # hungry people walk slower; hunger never kills
+start = 80
+
+[clock]
+day_seconds = 1440      # one hour of the game is one minute
+axis = [0.35, 0.4, 0.85] # the sun turns around this line
+start = 0.31            # early morning
+night_below = -0.25     # height of the sun, -1 to 1
+day_above = 0.12
+sleep_speed = 40
+bed_needs_roof = true   # nobody sleeps under the open sky
+
+[bag]
+slots = 32
+blocks = 64             # blocks of one material in one place
+blast_keeps = 0.35      # share that can be used after a blast
+fall_keeps = 0.6        # ... after a fall
+wrong_tool_keeps = 0.5  # ... with a tool that is made for something else
+station_reach = 4
+start = [["adventure:berry", 3]]
+
+[tools]
+wrong_power = 0.4       # power on things the tool is not made for
+too_hard = 0.125        # weaker blows than this share of the toughness do nothing
+blunt_power = 0.35
+better_power = 0.12     # each step of improving
+better_uses = 0.35
+best_level = 3
+adds_up_seconds = 5
+
+[fight]
+through_shell = 0.12
+shell_toughness = 40
+weapon_power = 1.0
+
+[night]
+beast = "adventure:gloamer"
+first_night = 2
+more_each_night = 0.5
+at_most = 6
+every = 35
+nearest = 18
+farthest = 34
+light_below = 0.15
+wait = 40

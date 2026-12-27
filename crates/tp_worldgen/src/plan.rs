@@ -5,7 +5,7 @@
 //! are the same in voxels: cell `i` covers `i * 0.25` to `(i + 1) * 0.25` metres.
 
 use crate::WorldSize;
-use glam::{IVec2, IVec3, Vec2, Vec3};
+use glam::{DVec3, IVec2, IVec3, Vec2, Vec3};
 use tp_core::{VOXEL_M, VoxelGrid, hash_u64};
 
 /// Height of the sea in metres and as the first voxel layer above it.
@@ -144,10 +144,12 @@ impl Plan {
     }
 }
 
-/// One of the eight ways to lay the plan on the square world.
+/// One of the eight ways to lay a plan on the voxels of the world.
 #[derive(Copy, Clone)]
 pub struct Frame {
     middle: IVec2,
+    /// World layer of plan layer 0.
+    pub lift: i32,
     swap: bool,
     flip_x: bool,
     flip_z: bool,
@@ -157,8 +159,15 @@ impl Frame {
     pub fn new(seed: u64, w: &VoxelGrid) -> Frame {
         let pick = hash_u64(seed, 0, IVec3::ZERO, 900);
         let s = w.size_voxels();
+        Frame::at(IVec2::new(s.x / 2, s.z / 2), 0, pick)
+    }
+
+    /// The plan lies around the corner `middle` (x, z). The lowest three bits of `pick` choose
+    /// the way.
+    pub fn at(middle: IVec2, lift: i32, pick: u64) -> Frame {
         Frame {
-            middle: IVec2::new(s.x / 2, s.z / 2),
+            middle,
+            lift,
             swap: pick & 1 != 0,
             flip_x: pick & 2 != 0,
             flip_z: pick & 4 != 0,
@@ -192,11 +201,22 @@ impl Frame {
     /// The world voxel of a plan cell at layer `y`.
     pub fn voxel(&self, x: i32, y: i32, z: i32) -> IVec3 {
         let c = self.column(IVec2::new(x, z));
-        IVec3::new(c.x, y, c.y)
+        IVec3::new(c.x, y + self.lift, c.y)
     }
 
     /// The world point of a plan place at height `y` metres.
     pub fn point(&self, p: Vec2, y: f32) -> Vec3 {
+        let m = self.middle.as_vec2() * VOXEL_M + self.turned(p);
+        Vec3::new(m.x, y, m.y)
+    }
+
+    /// The address with fractions of a plan place at height `y` metres, for the planet.
+    pub fn address(&self, p: Vec2, y: f32) -> DVec3 {
+        let m = self.middle.as_vec2() + self.turned(p) / VOXEL_M;
+        DVec3::new(m.x as f64, (y / VOXEL_M) as f64 + self.lift as f64, m.y as f64)
+    }
+
+    fn turned(&self, p: Vec2) -> Vec2 {
         let mut q = if self.swap { Vec2::new(p.y, p.x) } else { p };
         if self.flip_x {
             q.x = -q.x;
@@ -204,8 +224,7 @@ impl Frame {
         if self.flip_z {
             q.y = -q.y;
         }
-        let m = self.middle.as_vec2() * VOXEL_M + q;
-        Vec3::new(m.x, y, m.y)
+        q
     }
 
     /// Fills the plan box from `lo` up to, not including, `hi`.

@@ -514,7 +514,7 @@ fn sim_frost_jar_and_reload() {
     // The mod is taken away while the game runs: nothing falls over, its jar is unknown.
     let hash = r.sim.world().hash();
     let core: Vec<_> = r.sim.packs().packs.iter().map(|p| p.id.clone()).collect();
-    assert_eq!(core, ["core", "frostwood"]);
+    assert_eq!(core, ["core", "climates", "contraptions", "frostwood", "scripted_example"]);
     let mut packs = r.sim.packs().clone();
     packs.items.retain(|i| !i.key.starts_with("frostwood"));
     r.act(&[Command::UseItem { item: "frostwood:frost_jar".into(), at: Some(pond) }]);

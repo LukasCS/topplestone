@@ -1,0 +1,7 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [0, 0, 0]
+
+[[ball]]
+center = [0, 1, 0]
+radius = 2.7
+mat = "coral_gold"

@@ -8,6 +8,7 @@ use crate::parts::{Leaves, to_loose};
 use crate::reader::{Cell, Reader};
 use crate::spans::{Infos, Mood, Spans, free_feet};
 use crate::{Budget, Loose};
+use crate::near::Near;
 use glam::IVec3;
 use std::collections::BTreeMap;
 use tp_core::{Cause, Down, Edits};
@@ -27,9 +28,10 @@ struct Job {
 /// Goes down through the shaking area once and checks what stands there.
 #[derive(Clone, Debug)]
 struct Sweep {
-    down: Down,
-    lo: IVec3,
-    hi: IVec3,
+    /// Places in the lowest layer.
+    columns: Vec<IVec3>,
+    /// How many of them a box around the area has. This is what a layer costs.
+    area: u32,
     /// Leaf layers that are done, counted from the top.
     done: i32,
 }
@@ -149,7 +151,7 @@ fn take_in(r: &Reader, x: &mut Infos, spans: &mut Spans, wait: &mut Waiting, e: 
         if let Some(search) = &mut wait.search
             && (firm != firm_now || no_solid | added != 0)
         {
-            search.look_again(t.leaf);
+            search.look_again(r.near, t.leaf);
         }
         // Grains only matter where a solid stands on them.
         let grains = t.grain ^ t.now.grain;
@@ -169,13 +171,16 @@ fn take_in(r: &Reader, x: &mut Infos, spans: &mut Spans, wait: &mut Waiting, e: 
         if loose_here != 0 {
             wait.seeds.push((t.leaf, loose_here));
         }
-        for (d, step) in DIRS.into_iter().enumerate() {
+        for d in 0..6 {
             let lost = if d == up { no_solid | no_footing } else { no_solid };
-            let next = cross(lost, d);
-            let there = if next == 0 { 0 } else { next & r.cell(t.leaf + step).solid };
+            if cross(lost, d) == 0 {
+                continue;
+            }
+            let (next, out) = r.near.cross(t.leaf, lost, d);
+            let there = out & r.cell(next).solid;
             if there != 0 {
-                wait.seeds.push((t.leaf + step, there));
-                spans.unpin(t.leaf + step);
+                wait.seeds.push((next, there));
+                spans.unpin(next);
             }
         }
         if no_solid | no_footing != 0 {
@@ -202,10 +207,13 @@ fn take_in(r: &Reader, x: &mut Infos, spans: &mut Spans, wait: &mut Waiting, e: 
                 let mut here = 0;
                 for d in dirs {
                     here |= shift(from, d) & t.now.solid;
-                    let out = cross(from, d);
-                    let there = if out == 0 { 0 } else { out & r.cell(t.leaf + DIRS[d]).solid };
+                    if cross(from, d) == 0 {
+                        continue;
+                    }
+                    let (next, out) = r.near.cross(t.leaf, from, d);
+                    let there = out & r.cell(next).solid;
                     if there != 0 {
-                        starts.push((t.leaf + DIRS[d], there));
+                        starts.push((next, there));
                     }
                 }
                 if here != 0 {
@@ -221,7 +229,7 @@ fn take_in(r: &Reader, x: &mut Infos, spans: &mut Spans, wait: &mut Waiting, e: 
             add(layer + 1, carried & part, false);
         }
         // While the ground shakes, new weight can tip things too.
-        if added != 0 && spans.mood.shakes(tp_core::voxel_corner(t.leaf * 4 + 2), down) {
+        if added != 0 && spans.mood.shakes(&spans.near, t.leaf) {
             for i in (0..4).filter(|&i| added & plane(down.axis(), i) != 0) {
                 let job = wait.jobs.entry((dn, plane_layer(t.leaf, down, i))).or_default();
                 job.starts.push((t.leaf, added & plane(down.axis(), i)));
@@ -315,12 +323,18 @@ fn balance(r: &Reader, wait: &mut Waiting, mood: Mood, gone: &LeafMap, budget: &
     keys.sort_unstable();
     keys.truncate(LAYERS_PER_TICK);
     keys.sort_unstable_by_key(|&(_, (dn, layer))| (dn, std::cmp::Reverse(layer)));
-    for (_, key) in keys {
+    for (n, (_, key)) in keys.into_iter().enumerate() {
         if *budget == 0 {
             break;
         }
         if let Some(job) = wait.jobs.remove(&key) {
-            let cost = b.check(Down::ALL[key.0], key.1, &job.starts, gone);
+            // The first one may take as long as it needs, so that every tick gets something done.
+            let most = if n == 0 { u32::MAX } else { *budget };
+            let Some(cost) = b.check(Down::ALL[key.0], key.1, &job.starts, gone, most) else {
+                *budget = 0;
+                wait.jobs.insert(key, job);
+                break;
+            };
             *budget = budget.saturating_sub(cost);
         }
     }
@@ -331,37 +345,23 @@ fn balance(r: &Reader, wait: &mut Waiting, mood: Mood, gone: &LeafMap, budget: &
     {
         // From the top down. A new list of hills, because the layers start high again.
         let mut b = Balance::new(r, mood, &mut wait.balance);
-        let axis = s.down.axis();
-        let layers = s.hi[axis] - s.lo[axis];
+        let layers = r.w.size_leaves().y;
         // A quake lasts long enough to take only a part of the budget.
         let mut share = *budget / 4 + 1;
         while s.done < layers && share > 0 {
-            let h = if dir_of(s.down) & 1 == 0 { s.hi[axis] - 1 - s.done } else { s.lo[axis] + s.done };
-            let (p, q) = ((axis + 1) % 3, (axis + 2) % 3);
+            let h = layers - 1 - s.done;
             let mut starts: [Leaves; 4] = Default::default();
-            for u in s.lo[p]..s.hi[p] {
-                for v in s.lo[q]..s.hi[q] {
-                    let mut leaf = IVec3::ZERO;
-                    (leaf[axis], leaf[p], leaf[q]) = (h, u, v);
-                    if !mood.shakes(tp_core::voxel_corner(leaf * 4 + 2), s.down) {
-                        continue;
-                    }
-                    for (i, feet) in free_feet(r, s.down, leaf).into_iter().enumerate() {
-                        if feet != 0 {
-                            starts[i].push((leaf, feet));
-                        }
+            for column in &s.columns {
+                let leaf = column.with_y(h);
+                for (i, feet) in free_feet(r, Down::NegY, leaf).into_iter().enumerate() {
+                    if feet != 0 {
+                        starts[i].push((leaf, feet));
                     }
                 }
             }
-            let mut cost = ((s.hi[p] - s.lo[p]) * (s.hi[q] - s.lo[q])) as u32 / 8;
-            let mut planes = [0, 1, 2, 3].map(|i| {
-                let mut leaf = IVec3::ZERO;
-                leaf[axis] = h;
-                (plane_layer(leaf, s.down, i), i as usize)
-            });
-            planes.sort_unstable_by_key(|l| std::cmp::Reverse(l.0));
-            for (layer, i) in planes {
-                cost += b.check(s.down, layer, &starts[i], gone);
+            let mut cost = s.area / 8;
+            for i in (0..4).rev() {
+                cost += b.check(Down::NegY, h * 4 + i, &starts[i as usize], gone, u32::MAX).unwrap_or(0);
             }
             share = share.saturating_sub(cost);
             s.done += 1;
@@ -382,19 +382,15 @@ pub fn run(r: &Reader, spans: &mut Spans, wait: &mut Waiting, e: &Edits, b: Budg
     let mut x = Infos::with(r, &mut wait.infos);
     if mood != spans.mood {
         spans.set_mood(&mut x, mood);
-        wait.sweep = mood.area(r.w).map(|(lo, hi)| Sweep {
-            down: r.w.down_at((lo + hi) * 2),
-            lo,
-            hi,
-            done: 0,
-        });
+        let (columns, area) = mood.columns(r.w, &Near::of(r.w.info()));
+        wait.sweep = (area > 0).then_some(Sweep { columns, area, done: 0 });
     }
     take_in(r, &mut x, spans, wait, e);
 
     let mut gone = LeafMap::reuse(&mut wait.gone, r.w.size_leaves());
     let mut leaves = b.leaves.max(1);
     let sets = cut(r, wait, &mut gone, &mut leaves);
-    let mut out: Vec<Loose> = sets.into_iter().flat_map(|s| to_loose(s, Cause::Cut)).collect();
+    let mut out: Vec<Loose> = sets.into_iter().flat_map(|s| to_loose(s, r.w.info(), Cause::Cut)).collect();
     let mut hand_out = |sets: Vec<Leaves>, cause: Cause, gone: &mut LeafMap| {
         for mut set in sets {
             for (leaf, mask) in &mut set {
@@ -402,7 +398,7 @@ pub fn run(r: &Reader, spans: &mut Spans, wait: &mut Waiting, e: &Edits, b: Budg
                 gone.add(*leaf, *mask);
             }
             set.retain(|l| l.1 != 0);
-            out.extend(to_loose(set, cause));
+            out.extend(to_loose(set, r.w.info(), cause));
         }
     };
     // One check always runs, so that a long search of rule 1 does not hold up rule 2.

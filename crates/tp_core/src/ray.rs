@@ -1,4 +1,5 @@
-use crate::{BRICK_V, Brick, CHUNK_V, LEAF_V, Mat, MatTable, VOXEL_M, VoxelGrid};
+use crate::planet::{BentRay, in_patch};
+use crate::{BRICK_V, Brick, CHUNK_V, LEAF_V, Mat, MatTable, VOXEL_M, VoxelGrid, WorldShape};
 use glam::{DVec3, IVec3, Vec3};
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -12,7 +13,8 @@ pub struct Hit {
 }
 
 impl Hit {
-    /// The free voxel in front of the side that was hit.
+    /// The free voxel in front of the side that was hit. On the planet it can be an address
+    /// beside a face; `Edits` and `VoxelGrid::get` understand it.
     pub fn before(&self) -> IVec3 {
         self.voxel + self.normal
     }
@@ -93,6 +95,9 @@ impl VoxelGrid {
         if !from.is_finite() || max.is_nan() {
             return None;
         }
+        if self.info().shape != WorldShape::Flat {
+            return self.raycast_bent(from.as_dvec3(), dir, max as f64, want);
+        }
         let max_t = max as f64 / VOXEL_M as f64;
         let from = from.as_dvec3() / VOXEL_M as f64;
         let size = self.size_voxels();
@@ -133,7 +138,7 @@ impl VoxelGrid {
             let empty = if self.chunk_mask(v >> 5) == 0 {
                 CHUNK_V
             } else {
-                let brick = self.brick(self.brick_index_of_voxel(v)?);
+                let brick = self.brick_at(v >> 3);
                 match brick {
                     Brick::Uniform(m) if m.is_air() || !want(*m) => BRICK_V,
                     _ if self.leaf_mask(v >> 2) == 0 => LEAF_V,
@@ -165,6 +170,70 @@ impl VoxelGrid {
             normal = IVec3::ZERO;
             normal[axis] = -dir[axis].signum() as i32;
             now = time;
+        }
+        None
+    }
+
+    /// The same on the planet and in pieces of it, where voxels are bent and the ray is not.
+    fn raycast_bent(
+        &self,
+        from: DVec3,
+        dir: DVec3,
+        max: f64,
+        want: impl Fn(Mat) -> bool,
+    ) -> Option<Hit> {
+        let (planet, patch, from, start) = match &self.info().shape {
+            WorldShape::Flat => return None,
+            WorldShape::Planet(p) => (*p, None, from, 0.0),
+            WorldShape::Patch(p) => {
+                // Start where the ray enters the ball around the piece.
+                let corners = self.info().box_corners_of_all();
+                let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
+                let radius = corners.iter().map(|c| c.distance(middle)).fold(0.0, f32::max);
+                let (first, last) =
+                    BentRay::ball(from, dir, middle.as_dvec3(), radius as f64 * 1.05 + 1.0)?;
+                if last < 0.0 || first > max {
+                    return None;
+                }
+                (p.planet, Some(p), from + p.home_point(), first.max(0.0))
+            }
+        };
+        // Blocks of 1 m can only be skipped if the piece starts at a whole block.
+        let leaf = patch.is_none_or(|p| p.corner & 3 == IVec3::ZERO);
+        let mut ray = BentRay::new(planet, from, dir, start)?;
+        // Each step crosses a border, so the end always comes. The limit is only a seat belt.
+        for _ in 0..100_000 {
+            if ray.now > max {
+                return None;
+            }
+            let at = match patch {
+                None => Some((planet.atlas(ray.face, ray.cell), crate::Turn::NONE)),
+                Some(p) => in_patch(p, ray.face, ray.cell),
+            };
+            let empty = match at {
+                Some((v, turn)) if self.contains(v) => {
+                    let whole = patch.is_none();
+                    let brick = self.brick_at(v >> 3);
+                    match brick {
+                        _ if whole && self.chunk_mask(v >> 5) == 0 => CHUNK_V,
+                        Brick::Uniform(m) if whole && (m.is_air() || !want(*m)) => BRICK_V,
+                        _ if leaf && self.leaf_mask(v >> 2) == 0 => LEAF_V,
+                        _ => {
+                            let mat = brick.get(v);
+                            if !mat.is_air() && want(mat) {
+                                let normal = turn.dir(ray.normal);
+                                return Some(Hit { voxel: v, normal, distance: ray.now as f32, mat });
+                            }
+                            1
+                        }
+                    }
+                }
+                _ if leaf => LEAF_V,
+                _ => 1,
+            };
+            if !ray.leave(empty) {
+                return None;
+            }
         }
         None
     }

@@ -3,18 +3,77 @@
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use tp_core::{BlockShape, BodyId, Caps, Cause, Hit, Mat};
-use tp_worldgen::WorldSize;
+use tp_adventure::Mode;
+use tp_worldgen::{Climate, PlanetSize, WorldKind, WorldSize};
 
 #[derive(Copy, Clone, Debug)]
 pub struct SimConfig {
     pub seed: u64,
-    pub size: WorldSize,
+    /// The flat island or the round planet.
+    pub world: WorldKind,
+    /// Free building or adventure at the start. `Command::SetMode` changes it later.
+    pub mode: Mode,
     pub caps: Caps,
+}
+
+impl SimConfig {
+    pub fn island(seed: u64, size: WorldSize) -> SimConfig {
+        SimConfig { seed, world: WorldKind::Island(size), mode: Mode::Free, caps: Caps::here() }
+    }
+
+    pub fn planet(seed: u64, size: PlanetSize) -> SimConfig {
+        SimConfig { world: WorldKind::Planet(size), ..SimConfig::island(seed, WorldSize::Big) }
+    }
 }
 
 impl Default for SimConfig {
     fn default() -> Self {
-        SimConfig { seed: 1, size: WorldSize::here(), caps: Caps::here() }
+        SimConfig::island(1, WorldSize::here())
+    }
+}
+
+/// What a raised Heart gives to the player. Each climate of the planet has its own.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Power {
+    /// Meadow: pulls the player to the place he looks at.
+    Rope,
+    /// Dunes: blows loose things, creatures and fire away.
+    WindHorn,
+    /// Jungle: a tree or a bush grows where he points.
+    GreenHand,
+    /// Frost: water and sea freeze to ice.
+    FrostBreath,
+    /// Lagoon: he never runs out of breath and swims fast. It always works.
+    SeaLung,
+    /// Ashland: one blow breaks a deep hole.
+    QuakeHammer,
+}
+
+impl Power {
+    pub const ALL: [Power; 6] =
+        [Power::Rope, Power::WindHorn, Power::GreenHand, Power::FrostBreath, Power::SeaLung, Power::QuakeHammer];
+
+    pub fn of(climate: Climate) -> Power {
+        match climate {
+            Climate::Meadow => Power::Rope,
+            Climate::Dunes => Power::WindHorn,
+            Climate::Jungle => Power::GreenHand,
+            Climate::Frost => Power::FrostBreath,
+            Climate::Lagoon => Power::SeaLung,
+            Climate::Ashland => Power::QuakeHammer,
+        }
+    }
+
+    /// Name in `powers.adv`-style lists and pictures.
+    pub fn key(self) -> &'static str {
+        match self {
+            Power::Rope => "rope",
+            Power::WindHorn => "wind_horn",
+            Power::GreenHand => "green_hand",
+            Power::FrostBreath => "frost_breath",
+            Power::SeaLung => "sea_lung",
+            Power::QuakeHammer => "quake_hammer",
+        }
     }
 }
 
@@ -25,6 +84,8 @@ pub enum Target {
     Body(BodyId, IVec3),
     /// `Beast::number`
     Beast(u32),
+    /// A creature of the adventure rules: `Critter::id`.
+    Critter(u32),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,14 +145,59 @@ pub enum Command {
     Redo,
     /// Starts the quake if the player is near the bell.
     RingBell,
+    /// Uses a power that a raised Heart gave.
+    Power { power: Power },
+    /// Free building or adventure. Can be changed at any time.
+    SetMode { mode: Mode },
+    /// Bag, crafting, food, weapons, animals.
+    Life(LifeCommand),
+    /// Hinges, ropes, carts, stamps.
+    Machine(crate::MachineCommand),
+    /// Switches the script of a mod on or off.
+    Script { pack: String, on: bool },
     /// For tests, mods and scenes: a creature by name.
     Spawn { creature: String, at: Vec3 },
     /// For tests, mods and scenes: moves the player and what he holds.
     Teleport { feet: Vec3 },
 }
 
-/// What the window shows and plays. Places are world metres.
+/// What the player does with his bag and with creatures.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LifeCommand {
+    /// Takes this place of the bag into the hand.
+    Hand { slot: usize },
+    /// Moves a thing in the bag, or puts it on a thing of the same kind.
+    Swap { from: usize, to: usize },
+    /// Puts half of a place on the ground (`all` = the whole).
+    PutAway { slot: usize, all: bool },
+    /// Takes the shield on the arm, or puts it back into the bag.
+    Shield { slot: Option<usize> },
+    Eat { slot: usize },
+    /// Lights the torch or puts it out.
+    Torch,
+    /// Starts to make something. The name of a recipe.
+    Make { recipe: String },
+    Cancel { job: usize },
+    /// Repairs a tool, or makes it better.
+    Mend { slot: usize, better: bool },
+    /// Puts a crafting table, bed or chest on the ground at this point.
+    SetUp { station: String, at: Vec3 },
+    /// Moves a thing between the bag and the chest with this place in the list of stations.
+    Chest { station: usize, slot: usize, out: bool },
+    /// Plants a seed on the ground at this point.
+    Plant { seed: String, at: Vec3 },
+    /// Shoots with a sling or throws a spear.
+    Shoot,
+    /// Lies in the bed near him until morning, or stands up.
+    Sleep { on: bool },
+    /// Gives a creature (`Beast::number`) the food from this place in the bag.
+    Feed { beast: u32, slot: usize },
+    /// Tells a tame creature to follow, to stay, or to do what it likes.
+    Order { beast: u32 },
+}
+
+/// What the window shows and plays. Places are world metres.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Broke { at: Vec3, mat: Mat, voxels: u32 },
     Placed { at: Vec3, mat: Mat, voxels: u32 },
@@ -110,7 +216,13 @@ pub enum Event {
     QuakeStart,
     /// `held` = an awake Heart lay high enough in the Hearth at the end.
     QuakeEnd { held: bool },
-    HeartRaised { height: f32, seconds: f32, toppled: u64 },
+    /// `stone`: which Topplestone the Heart came from, a place in `Landmarks::stones`.
+    HeartRaised { stone: usize, height: f32, seconds: f32, toppled: u64 },
+    /// The first time that this Heart was raised, on a world with several Hearts.
+    PowerGained { power: Power },
+    PowerUsed { power: Power, at: Vec3 },
+    /// The last Heart was raised: the middle of the planet glows.
+    CoreAwake,
     /// A door, lever or chest: its place in `Sim::fixtures`.
     Used { fixture: u32, open: bool },
     /// The player got these items (chest).
@@ -119,6 +231,13 @@ pub enum Event {
     Bonk { at: Vec3 },
     /// The view must jump, not glide (teleport, load, wash up).
     Jumped,
+    /// Something of the adventure rules: things found and made, damage, creatures, sounds.
+    Life(tp_adventure::adventure::Event),
+    Machine(tp_contraption::Event),
+    /// A mod shows a text: on the screen, or as a sign in the world.
+    Sign { text: String, seconds: f32, at: Option<Vec3> },
+    /// A mod plays a sound of the list of `tp_sound`.
+    Sound { name: String, at: Vec3, loudness: f32 },
     /// Text for the player.
     Message(String),
 }

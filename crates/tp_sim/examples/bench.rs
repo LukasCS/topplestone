@@ -9,7 +9,10 @@ use std::time::Instant;
 use tp_core::testkit::{self, mat};
 use tp_core::{BlockShape, Caps, Mat, VoxelGrid, voxel_at};
 use tp_sim::scenes::Robot;
-use tp_sim::{Command, DigTool, Event, HeartState, Landmarks, PackSet, Sim, SimConfig, Stats, Target, WorldSize};
+use tp_sim::{
+    Command, DigTool, Event, HeartState, Landmarks, MachineCommand, Mode, PackSet, PlanetSize, Sim, SimConfig, Stats,
+    Target, WorldSize,
+};
 
 const RUNS: usize = 3;
 
@@ -71,7 +74,7 @@ fn measure(prepare: impl Fn() -> Robot, steps: usize, cmds: impl Fn(&Robot, usiz
 }
 
 fn island(size: WorldSize) -> Robot {
-    Robot::new(SimConfig { size, ..SimConfig::default() }, PackSet::builtin())
+    Robot::new(SimConfig::island(1, size), PackSet::builtin())
 }
 
 fn flat(change: impl FnOnce(&mut VoxelGrid, &PackSet)) -> Robot {
@@ -91,7 +94,7 @@ fn main() {
         let mut info = String::new();
         for _ in 0..RUNS {
             let start = Instant::now();
-            let sim = Sim::new(SimConfig { size, ..SimConfig::default() }, PackSet::builtin());
+            let sim = Sim::new(SimConfig::island(1, size), PackSet::builtin());
             best = best.min(start.elapsed().as_secs_f64() * 1e3);
             info = format!("{:?}", sim.world());
         }
@@ -108,9 +111,67 @@ fn main() {
         row(&format!("normal step, {size:?}, worst"), t.worst(), None, "");
     }
 
+    for size in [PlanetSize::Small, PlanetSize::Big] {
+        let mut best = f64::INFINITY;
+        let mut info = String::new();
+        for _ in 0..RUNS {
+            let start = Instant::now();
+            let sim = Sim::new(SimConfig::planet(1, size), PackSet::builtin());
+            best = best.min(start.elapsed().as_secs_f64() * 1e3);
+            info = format!("{:?}", sim.world());
+        }
+        row(&format!("new planet, {size:?}"), best, None, &info);
+        // By day and by night, with hunger, cold and the creatures of the night.
+        for (name, mode, height) in [("free building, day", Mode::Free, 0.5), ("adventure, night", Mode::Adventure, -0.5)] {
+            let start = || {
+                let mut r = Robot::new(SimConfig::planet(1, size), PackSet::builtin());
+                r.act(&[Command::SetMode { mode }]);
+                let (rules, up, mut c) = (r.sim.rules().clone(), r.up(), *r.sim.clock());
+                while (c.sun_height(&rules, up) - height).abs() > 0.05 {
+                    c.seconds += 5.0;
+                }
+                r.sim.set_clock(c.seconds);
+                r
+            };
+            let t = measure(start, 1800, |r, n| {
+                let [a, b] = tp_core::sides_of(r.up());
+                let turn = n as f32 * 0.004;
+                let dir = a * turn.cos() + b * turn.sin();
+                vec![Command::Move { dir, run: true, jump: n % 90 == 0, fly: false }]
+            });
+            let work = format!("{} creatures", t.robot.sim.beasts().len() + t.robot.sim.adventure().critters.len());
+            row(&format!("planet {size:?}, {name}, average"), t.average(), Some(1.5), &work);
+            let slow: Vec<_> = t.steps.iter().enumerate().filter(|s| *s.1 > 4.0).take(6).collect();
+            row(&format!("planet {size:?}, {name}, worst"), t.worst(), None, &format!("above 4 ms: {slow:?}"));
+        }
+    }
+
+    // A windmill turns, a cart is driven and a crane stands beside.
+    let t = measure(
+        || {
+            let mut r = flat(|_, _| {});
+            r.act(&[Command::Teleport { feet: Vec3::new(20.0, 16.0, 24.0) }]);
+            for (key, x, z) in [("windmill", 100, 90), ("crane", 100, 130), ("cart", 70, 110)] {
+                let key = format!("contraptions:{key}");
+                r.act(&[Command::Machine(MachineCommand::Stamp { key, at: IVec3::new(x, 64, z), turns: 0, mirror: false })]);
+            }
+            r
+        },
+        900,
+        |r, n| {
+            let first = r.sim.machines().parts().nth(n / 10).and_then(|p| p.1.cells.first().map(|c| c.0));
+            match first {
+                Some(v) if n % 10 == 0 => vec![Command::Machine(MachineCommand::Use { target: Target::World(v) })],
+                _ => Vec::new(),
+            }
+        },
+    );
+    row("windmill, crane and cart, average", t.average(), Some(1.5), &format!("{} moving bodies", t.most.bodies));
+    row("windmill, crane and cart, worst", t.worst(), None, "");
+
     for (size, seed) in [(WorldSize::Small, 1), (WorldSize::Big, 1), (WorldSize::Big, 10)] {
         let fallen = || {
-            let mut r = Robot::new(SimConfig { size, seed, ..SimConfig::default() }, PackSet::builtin());
+            let mut r = Robot::new(SimConfig::island(seed, size), PackSet::builtin());
             r.fell_tower();
             r
         };
@@ -125,7 +186,7 @@ fn main() {
     // On the smallest island the fallen tower lies in the ring, so the quake breaks it again.
     for (size, seed) in [(WorldSize::Big, 1), (WorldSize::Test, 11)] {
         let ready = || {
-            let mut r = Robot::new(SimConfig { size, seed, ..SimConfig::default() }, PackSet::builtin());
+            let mut r = Robot::new(SimConfig::island(seed, size), PackSet::builtin());
             r.fell_tower();
             r.wait(20.0);
             let feet = r.sim.landmarks().bell + Vec3::new(2.0, 0.0, 2.0);

@@ -8,11 +8,12 @@
 use crate::Quake;
 use crate::bits::{DIRS, cross, dir_of, fill, plane, shift};
 use crate::leafmap::LeafMap;
+use crate::near::{Near, turned};
 use crate::reader::{Cell, Reader};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
-use tp_core::{Down, SupportView, VoxelGrid, voxel_at, voxel_corner};
+use tp_core::{ChunkView, Down, SupportView, VoxelGrid, voxel_at};
 
 /// Not held.
 pub const NONE: u8 = 255;
@@ -26,28 +27,45 @@ pub struct Mood(pub Quake);
 impl Mood {
     /// Is this point (metres) in the shaking area? Height does not matter: a high tower is
     /// not safe because of its height.
-    pub fn shakes(&self, at: Vec3, down: Down) -> bool {
+    pub fn shakes_at(&self, near: &Near, at: Vec3) -> bool {
         match self.0 {
             Quake::Calm => false,
-            Quake::Shaking { center, radius } => {
-                let mut to = at - center;
-                to[down.axis()] = 0.0;
-                to.length_squared() <= radius * radius
-            }
+            Quake::Shaking { center, radius } => near.along_ground(at, center) <= radius * radius,
         }
     }
 
-    /// Lowest and one past the highest leaf of the shaking area, over the whole height.
-    pub fn area(&self, w: &VoxelGrid) -> Option<(IVec3, IVec3)> {
-        let Quake::Shaking { center, radius } = self.0 else { return None };
+    pub fn shakes(&self, near: &Near, leaf: IVec3) -> bool {
+        self.0 != Quake::Calm && self.shakes_at(near, near.place(leaf))
+    }
+
+    /// The columns of leaves in the shaking area, as places in the lowest layer, and how many
+    /// a box around them has.
+    pub fn columns(&self, w: &VoxelGrid, near: &Near) -> (Vec<IVec3>, u32) {
+        let Quake::Shaking { center, radius } = self.0 else { return (Vec::new(), 0) };
+        let mut out = Vec::new();
+        if w.info().is_planet() {
+            for area in w.info().areas() {
+                // An area is 8 m wide at the sea and at most 10 m wide on a mountain.
+                let far = near.along_ground(w.info().area_middle(area), center);
+                if far > (radius + 12.0) * (radius + 12.0) {
+                    continue;
+                }
+                let corner = IVec3::new(area.x, 0, area.z) * 8;
+                out.extend((0..64).map(|i| corner + IVec3::new(i & 7, 0, i >> 3)));
+            }
+            out.retain(|&leaf| self.shakes(near, leaf));
+            let box_size = out.len() as u32 * 5 / 4;
+            return (out, box_size);
+        }
         let size = w.size_leaves();
-        let axis = w.down_at(voxel_at(center)).axis();
         let (first, last): (IVec3, IVec3) =
             (voxel_at(center - radius) >> 2, voxel_at(center + radius) >> 2);
-        let mut lo = first.clamp(IVec3::ZERO, size);
-        let mut hi = (last + 1).clamp(IVec3::ZERO, size);
-        (lo[axis], hi[axis]) = (0, size[axis]);
-        Some((lo, hi))
+        let (lo, hi) = (first.clamp(IVec3::ZERO, size), (last + 1).clamp(IVec3::ZERO, size));
+        for z in lo.z..hi.z {
+            out.extend((lo.x..hi.x).map(|x| IVec3::new(x, 0, z)));
+        }
+        out.retain(|&leaf| self.shakes(near, leaf));
+        (out, ((hi.x - lo.x) * (hi.z - lo.z)) as u32)
     }
 }
 
@@ -157,13 +175,58 @@ impl<'a> Infos<'a> {
     }
 }
 
+/// One number per leaf for a whole world. Chunks in which all numbers are equal need no memory,
+/// and that is nearly all of a planet: sky, sea and deep rock.
+#[derive(Clone, Debug)]
+enum Page {
+    All(u8),
+    Each(Box<[u8; 512]>),
+}
+
+#[derive(Clone, Debug, Default)]
+struct Field(Vec<Page>);
+
+impl Field {
+    #[inline]
+    fn get(&self, i: u32) -> u8 {
+        match &self.0[i as usize >> 9] {
+            Page::All(v) => *v,
+            Page::Each(all) => all[i as usize & 511],
+        }
+    }
+
+    fn set(&mut self, i: u32, v: u8) {
+        let page = &mut self.0[i as usize >> 9];
+        match page {
+            Page::All(old) if *old == v => {}
+            Page::All(old) => {
+                let mut all = Box::new([*old; 512]);
+                all[i as usize & 511] = v;
+                *page = Page::Each(all);
+            }
+            Page::Each(all) => all[i as usize & 511] = v,
+        }
+    }
+
+    /// Gives the memory of a chunk back if all its numbers are equal.
+    fn tidy(&mut self, page: usize) {
+        if let Page::Each(all) = &self.0[page]
+            && all.iter().all(|&v| v == all[0])
+        {
+            self.0[page] = Page::All(all[0]);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Spans {
     pub size: IVec3, // leaves
-    one: Vec<u8>,
+    pub near: Near,
+    chunks: IVec3,
+    one: Field,
     many: BTreeMap<u32, Vec<u8>>,
-    /// "Just held": one bit per leaf.
-    pins: Vec<u64>,
+    /// 1 for leaves that are "just held".
+    pins: Field,
     pub mood: Mood,
     /// Parts whose support must be checked.
     check: VecDeque<(u32, u8)>,
@@ -174,37 +237,44 @@ pub struct Spans {
 }
 
 impl Spans {
+    /// Number of a leaf: its chunk, then its place in there.
+    #[inline]
     pub fn index(&self, leaf: IVec3) -> Option<u32> {
         let s = self.size;
         let ok = (leaf.x as u32) < s.x as u32
             && (leaf.y as u32) < s.y as u32
             && (leaf.z as u32) < s.z as u32;
-        ok.then(|| (leaf.x + s.x * (leaf.z + s.z * leaf.y)) as u32)
+        ok.then(|| {
+            let (c, p): (IVec3, IVec3) = (leaf >> 3, leaf & 7);
+            let chunk = c.x + self.chunks.x * (c.z + self.chunks.z * c.y);
+            (chunk as u32) << 9 | (p.x + 8 * p.z + 64 * p.y) as u32
+        })
     }
 
     fn leaf(&self, index: u32) -> IVec3 {
-        let (i, sx, sz) = (index as i32, self.size.x, self.size.z);
-        IVec3::new(i % sx, i / (sx * sz), i / sx % sz)
+        let (c, p) = ((index >> 9) as i32, index as i32 & 511);
+        let (sx, sz) = (self.chunks.x, self.chunks.z);
+        IVec3::new(c % sx, c / (sx * sz), c / sx % sz) * 8 + IVec3::new(p & 7, p >> 6, p >> 3 & 7)
     }
 
     fn pinned(&self, i: u32) -> bool {
-        self.pins[i as usize >> 6] >> (i & 63) & 1 == 1
+        self.pins.get(i) != 0
     }
 
     pub fn pin(&mut self, leaf: IVec3) {
         if let Some(i) = self.index(leaf) {
-            self.pins[i as usize >> 6] |= 1 << (i & 63);
+            self.pins.set(i, 1);
         }
     }
 
     pub fn unpin(&mut self, leaf: IVec3) {
         if let Some(i) = self.index(leaf) {
-            self.pins[i as usize >> 6] &= !(1 << (i & 63));
+            self.pins.set(i, 0);
         }
     }
 
     pub fn value(&self, i: u32, part: u8) -> u8 {
-        match self.one[i as usize] {
+        match self.one.get(i) {
             MANY => self.many.get(&i).and_then(|m| m.get(part as usize)).copied().unwrap_or(NONE),
             v if part == 0 => v,
             _ => NONE,
@@ -212,26 +282,26 @@ impl Spans {
     }
 
     fn put(&mut self, i: u32, part: u8, v: u8) {
-        if self.one[i as usize] == MANY {
+        if self.one.get(i) == MANY {
             if let Some(x) = self.many.get_mut(&i).and_then(|m| m.get_mut(part as usize)) {
                 *x = v;
             }
         } else if part == 0 {
-            self.one[i as usize] = v;
+            self.one.set(i, v);
         }
     }
 
     /// Makes room for so many parts, all without a span.
     fn reset(&mut self, i: u32, parts: usize) {
         self.many.remove(&i);
-        self.one[i as usize] = if parts > 1 { MANY } else { NONE };
+        self.one.set(i, if parts > 1 { MANY } else { NONE });
         if parts > 1 {
             self.many.insert(i, vec![NONE; parts]);
         }
     }
 
-    pub fn reach_now(&self, leaf: IVec3, down: Down, reach: u8) -> u8 {
-        if self.mood.shakes(voxel_corner(leaf * 4 + 2), down) {
+    pub fn reach_now(&self, leaf: IVec3, reach: u8) -> u8 {
+        if self.mood.shakes(&self.near, leaf) {
             (reach as u16 * 2 / 3) as u8
         } else {
             reach
@@ -241,12 +311,13 @@ impl Spans {
     /// The span that the neighbour in direction `d` passes on through the shared face,
     /// before the step sideways is added.
     fn through(&self, x: &mut Infos, leaf: IVec3, p: &Part, d: usize, down: usize) -> u8 {
-        let out = cross(p.mask, d);
+        let mut out = cross(p.mask, d);
         let mut pairs = if d == down { p.on_grain as u32 } else { 0 };
         if out == 0 && pairs == 0 {
             return NONE;
         }
-        let next = leaf + DIRS[d];
+        let (next, turn) = self.near.next(leaf, d);
+        out = turn.mask(out);
         let need = p.need as u32;
         let info = x.at(next);
         if d == down {
@@ -289,7 +360,7 @@ impl Spans {
             return 0;
         }
         best = best.min(below);
-        let reach = self.reach_now(leaf, down, p.reach);
+        let reach = self.reach_now(leaf, p.reach);
         for d in (0..6).filter(|&d| d != dn) {
             let v = self.through(x, leaf, p, d, dn);
             if v < reach {
@@ -316,15 +387,16 @@ impl Spans {
         for &leaf in leaves {
             let Some(i) = self.index(leaf) else { continue };
             let parts = x.at(leaf).len();
-            if parts != 1 || self.one[i as usize] == MANY {
+            if parts != 1 || self.one.get(i) == MANY {
                 self.reset(i, parts);
             }
             // With one part before and after, the old span stays until the check below.
             self.open.insert(i);
         }
         for &leaf in leaves {
-            for n in std::iter::once(leaf).chain(DIRS.map(|d| leaf + d)) {
-                self.look(x, n);
+            self.look(x, leaf);
+            for d in 0..6 {
+                self.look(x, self.near.next(leaf, d).0);
             }
         }
     }
@@ -364,12 +436,13 @@ impl Spans {
                 if v > now {
                     self.put(i, c, NONE);
                     self.open.insert(i);
-                    for (d, step) in DIRS.into_iter().enumerate() {
-                        let out = cross(p.mask, d);
-                        let Some(n) = (if out == 0 { None } else { self.index(leaf + step) }) else {
+                    for d in 0..6 {
+                        if cross(p.mask, d) == 0 {
                             continue;
-                        };
-                        let info = x.at(leaf + step);
+                        }
+                        let (next, out) = self.near.cross(leaf, p.mask, d);
+                        let Some(n) = self.index(next) else { continue };
+                        let info = x.at(next);
                         for k in 0..info.len() {
                             if info.part(k).is_some_and(|q| q.mask & out != 0)
                                 && self.value(n, k as u8) != NONE
@@ -398,22 +471,25 @@ impl Spans {
                     continue;
                 }
                 self.put(i, c, v);
-                for (d, step) in DIRS.into_iter().enumerate() {
-                    let out = cross(p.mask, d);
-                    let Some(n) = (if out == 0 { None } else { self.index(leaf + step) }) else {
+                for d in 0..6 {
+                    if cross(p.mask, d) == 0 {
                         continue;
-                    };
-                    let (parts, dn) = (x.at(leaf + step).len(), dir_of(x.at(leaf + step).down));
+                    }
+                    let (next, turn) = self.near.next(leaf, d);
+                    let out = turn.mask(cross(p.mask, d));
+                    let Some(n) = self.index(next) else { continue };
+                    // The way back, in the directions of the neighbour.
+                    let back = turned(d, turn) ^ 1;
+                    let (parts, dn) = (x.at(next).len(), dir_of(x.at(next).down));
                     for k in 0..parts {
-                        let Some(q) = x.at(leaf + step).part(k) else { continue };
+                        let Some(q) = x.at(next).part(k) else { continue };
                         let old = self.value(n, k as u8);
                         if q.mask & out == 0 || old <= v {
                             continue;
                         }
-                        let mut w = self.through(x, leaf + step, &q, d ^ 1, dn);
-                        if d ^ 1 != dn && w != NONE {
-                            let down = x.at(leaf + step).down;
-                            w = if w < self.reach_now(leaf + step, down, q.reach) { w + 1 } else { NONE };
+                        let mut w = self.through(x, next, &q, back, dn);
+                        if back != dn && w != NONE {
+                            w = if w < self.reach_now(next, q.reach) { w + 1 } else { NONE };
                         }
                         if w < old {
                             self.offers.push(Reverse((w, n, k as u8)));
@@ -435,12 +511,14 @@ impl Spans {
                 .filter(|&c| self.value(i, c as u8) == NONE)
                 .filter_map(|c| x.at(leaf).part(c))
                 .fold(0, |m, p| m | p.mask);
-            for (d, step) in DIRS.into_iter().enumerate() {
-                let out = cross(falling, d);
-                if out != 0
-                    && let Some(n) = self.index(leaf + step)
+            for d in 0..6 {
+                if cross(falling, d) == 0 {
+                    continue;
+                }
+                let (next, out) = self.near.cross(leaf, falling, d);
+                if let Some(n) = self.index(next)
                     && self.pinned(n)
-                    && x.r.cell(leaf + step).solid & out != 0
+                    && x.r.cell(next).solid & out != 0
                 {
                     woken.insert(n);
                 }
@@ -479,17 +557,12 @@ impl Spans {
         }
         let w = x.r.w;
         for m in [old, mood] {
-            let Some((lo, hi)) = m.area(w) else { continue };
-            for y in lo.y..hi.y {
-                for z in lo.z..hi.z {
-                    for x_ in lo.x..hi.x {
-                        let leaf = IVec3::new(x_, y, z);
-                        let hangs = self
-                            .index(leaf)
-                            .is_some_and(|i| !matches!(self.one[i as usize], 0 | NONE));
-                        if hangs && m.shakes(voxel_corner(leaf * 4 + 2), w.down_at(leaf * 4)) {
-                            self.look(x, leaf);
-                        }
+            let (columns, _) = m.columns(w, &self.near);
+            for y in 0..self.size.y {
+                for &column in &columns {
+                    let leaf = column.with_y(y);
+                    if self.index(leaf).is_some_and(|i| !matches!(self.one.get(i), 0 | NONE)) {
+                        self.look(x, leaf);
                     }
                 }
             }
@@ -498,60 +571,70 @@ impl Spans {
 
     /// Reads a whole world. What is not held becomes "just held".
     pub fn read(x: &mut Infos, mood: Mood) -> Spans {
-        let w = x.r.w;
-        let size = w.size_leaves();
-        let count = size.element_product() as usize;
+        let r = x.r;
+        let w = r.w;
+        let chunks = w.size_chunks();
         let mut s = Spans {
-            size,
-            one: vec![NONE; count],
-            pins: vec![0; count.div_ceil(64)],
+            size: w.size_leaves(),
+            near: r.near,
+            chunks,
+            one: Field(vec![Page::All(NONE); chunks.element_product() as usize]),
+            pins: Field(vec![Page::All(0); chunks.element_product() as usize]),
             mood,
             ..Spans::default()
         };
         // Upward once: nearly everything rests on the ground.
-        let down = w.down_at(w.size_voxels() / 2);
-        let dn = dir_of(down);
-        let axis = down.axis();
-        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        let dn = dir_of(Down::NegY);
         let mut rest = Vec::new();
-        for h in 0..size[axis] {
-            let h = if dn & 1 == 0 { h } else { size[axis] - 1 - h };
-            for q in 0..size[b] {
-                for p in 0..size[a] {
-                    let mut leaf = IVec3::ZERO;
-                    (leaf[axis], leaf[a], leaf[b]) = (h, p, q);
-                    let cell = x.r.cell(leaf);
-                    if cell.solid == 0 {
+        for page in 0..chunks.element_product() as usize {
+            // Chunks are counted from below, so what is under this one is known.
+            match w.chunk(page as u32) {
+                ChunkView::Alias { .. } => continue,
+                ChunkView::Uniform(m) if !r.is_solid(m) => continue,
+                ChunkView::Uniform(_) => {
+                    let level = (chunks.x * chunks.z) as usize;
+                    let whole = s.size & 7 == IVec3::ZERO;
+                    if whole && page >= level && matches!(s.one.0[page - level], Page::All(0)) {
+                        s.one.0[page] = Page::All(0);
                         continue;
                     }
-                    let Some(i) = s.index(leaf) else { continue };
-                    if cell.solid == u64::MAX {
-                        let below = leaf + DIRS[dn];
-                        let under = cross(u64::MAX, dn);
-                        let held = s.index(below).is_some_and(|n| {
-                            s.one[n as usize] == 0 && x.r.cell(below).solid & under == under
-                        });
-                        if held || cell.anchor != 0 {
-                            s.one[i as usize] = 0;
-                            continue;
-                        }
-                    }
-                    let info = x.at(leaf).clone();
-                    s.reset(i, info.len());
-                    let mut all = true;
-                    for c in 0..info.len() {
-                        let Some(p) = info.part(c) else { continue };
-                        if p.anchor || s.through(x, leaf, &p, dn, dn) == 0 {
-                            s.put(i, c as u8, 0);
-                        } else {
-                            all = false;
-                        }
-                    }
-                    if !all {
-                        rest.push(i);
+                }
+                ChunkView::Mixed(_) => {}
+            }
+            let first = (page as u32) << 9;
+            for i in first..first + 512 {
+                let leaf = s.leaf(i);
+                let cell = r.cell(leaf);
+                if cell.solid == 0 {
+                    continue;
+                }
+                if cell.solid == u64::MAX {
+                    let below = leaf + DIRS[dn];
+                    let under = cross(u64::MAX, dn);
+                    let held = s
+                        .index(below)
+                        .is_some_and(|n| s.one.get(n) == 0 && r.cell(below).solid & under == under);
+                    if held || cell.anchor != 0 {
+                        s.one.set(i, 0);
+                        continue;
                     }
                 }
+                let info = x.at(leaf).clone();
+                s.reset(i, info.len());
+                let mut all = true;
+                for c in 0..info.len() {
+                    let Some(p) = info.part(c) else { continue };
+                    if p.anchor || s.through(x, leaf, &p, dn, dn) == 0 {
+                        s.put(i, c as u8, 0);
+                    } else {
+                        all = false;
+                    }
+                }
+                if !all {
+                    rest.push(i);
+                }
             }
+            s.one.tidy(page);
         }
         // Then sideways and around.
         for &i in &rest {
@@ -576,7 +659,7 @@ impl Spans {
     /// The worst span in a leaf. `None` = no solids, or one part is not held.
     pub fn worst(&self, leaf: IVec3) -> Option<u8> {
         let i = self.index(leaf)?;
-        match self.one[i as usize] {
+        match self.one.get(i) {
             NONE => None,
             MANY => self.many.get(&i)?.iter().copied().max().filter(|&v| v != NONE),
             v => Some(v),
@@ -584,28 +667,28 @@ impl Spans {
     }
 
     /// Colour number of one part with this span.
-    fn level(&self, leaf: IVec3, p: &Part, down: Down, span: u8) -> u8 {
+    fn level(&self, leaf: IVec3, p: &Part, span: u8) -> u8 {
         if span == NONE {
             return SupportView::NOTHING;
         }
         if span == 0 {
             return 0;
         }
-        let reach = self.reach_now(leaf, down, p.reach).max(1) as u32;
+        let reach = self.reach_now(leaf, p.reach).max(1) as u32;
         (span as u32 * SupportView::LIMIT as u32 / reach).min(SupportView::LIMIT as u32) as u8
     }
 
     /// Colour number of a whole leaf: 255 = no solids here.
     pub fn view_level(&self, x: &mut Infos, leaf: IVec3) -> u8 {
         let Some(i) = self.index(leaf) else { return SupportView::NOTHING };
-        if self.one[i as usize] == 0 {
+        if self.one.get(i) == 0 {
             return 0;
         }
         let info = x.at(leaf).clone();
         (0..info.len())
             .filter_map(|c| {
                 let p = info.part(c)?;
-                Some(self.level(leaf, &p, info.down, self.value(i, c as u8)).min(SupportView::LIMIT))
+                Some(self.level(leaf, &p, self.value(i, c as u8)).min(SupportView::LIMIT))
             })
             .max()
             .unwrap_or(SupportView::NOTHING)
@@ -634,7 +717,7 @@ impl Spans {
         (0..info.len())
             .filter_map(|c| info.part(c))
             .filter(|p| p.mask & new != 0)
-            .map(|p| self.level(leaf, &p, info.down, self.eval(x, leaf, &p, info.down)))
+            .map(|p| self.level(leaf, &p, self.eval(x, leaf, &p, info.down)))
             .max()
             .unwrap_or(0)
     }
@@ -643,14 +726,16 @@ impl Spans {
     #[cfg(test)]
     pub fn assert_right(&self, x: &mut Infos) {
         let mut slow = self.clone();
-        let count = self.one.len() as u32;
-        for i in 0..count {
+        // Worlds do not always end at a whole chunk.
+        let count = (self.one.0.len() as u32) << 9;
+        let all: Vec<u32> = (0..count).filter(|&i| self.index(self.leaf(i)) == Some(i)).collect();
+        for &i in &all {
             let parts = x.at(self.leaf(i)).len();
             slow.reset(i, parts);
         }
         loop {
             let mut calm = true;
-            for i in 0..count {
+            for &i in &all {
                 let leaf = self.leaf(i);
                 let info = x.at(leaf).clone();
                 for c in 0..info.len() {
@@ -665,7 +750,7 @@ impl Spans {
                 break;
             }
         }
-        for i in 0..count {
+        for &i in &all {
             let leaf = self.leaf(i);
             for c in 0..x.at(leaf).len() as u8 {
                 assert_eq!(self.value(i, c), slow.value(i, c), "leaf {leaf} part {c}");
@@ -686,8 +771,9 @@ pub fn free_feet(r: &Reader, down: Down, leaf: IVec3) -> [u64; 4] {
     let ground = shift(cell.firm(), dn ^ 1) | cross(below.firm(), dn ^ 1);
     let mut buried = u64::MAX;
     for d in (0..6).filter(|&d| d >> 1 != dn >> 1) {
-        let next = r.cell(leaf + DIRS[d]);
-        buried &= shift(cell.firm(), d ^ 1) | cross(next.firm(), d ^ 1);
+        let (next, turn) = r.near.next(leaf, d);
+        let there = r.near.touched(turn, r.cell(next).firm(), d);
+        buried &= shift(cell.firm(), d ^ 1) | there;
     }
     let feet = cell.solid & ground & !buried;
     std::array::from_fn(|i| feet & plane(down.axis(), i as i32))

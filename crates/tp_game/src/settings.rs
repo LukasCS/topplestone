@@ -11,8 +11,18 @@ pub struct Settings {
     /// View from top to bottom.
     pub view_degrees: f32,
     pub volume: f32,
+    pub music: f32,
+    pub effects: f32,
+    /// Wind, birds, waves.
+    pub air: f32,
     /// Share of the full drawing resolution.
     pub resolution: f32,
+    /// How far away the world is drawn from single voxels. Less is faster on weak machines.
+    pub detail: f32,
+    /// Lamps and fire throw shadows at night and in caves.
+    pub lamp_shadows: bool,
+    /// Free building on the planet: the sun stands still, high in the sky.
+    pub always_day: bool,
     /// Two quick taps on the jump key start and end flying.
     pub tap_to_fly: bool,
     pub mouse_upside_down: bool,
@@ -26,8 +36,14 @@ impl Default for Settings {
             mouse_speed: 1.0,
             view_degrees: 70.0,
             volume: 0.6,
+            music: 0.7,
+            effects: 1.0,
+            air: 0.8,
             // Nobody knows the graphics card of a visitor of the web page.
             resolution: if cfg!(target_arch = "wasm32") { 0.75 } else { 1.0 },
+            detail: 0.9,
+            lamp_shadows: !cfg!(target_arch = "wasm32"),
+            always_day: false,
             tap_to_fly: true,
             mouse_upside_down: false,
             hints: true,
@@ -41,18 +57,35 @@ pub enum Knob {
     Mouse,
     View,
     Volume,
+    Music,
+    Effects,
+    Air,
     Resolution,
+    Detail,
 }
 
 impl Knob {
-    pub const ALL: [Knob; 4] = [Knob::Mouse, Knob::View, Knob::Volume, Knob::Resolution];
+    pub const ALL: [Knob; 8] = [
+        Knob::Mouse,
+        Knob::View,
+        Knob::Volume,
+        Knob::Music,
+        Knob::Effects,
+        Knob::Air,
+        Knob::Resolution,
+        Knob::Detail,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Knob::Mouse => "Mouse speed",
             Knob::View => "View angle",
             Knob::Volume => "Volume",
+            Knob::Music => "Music",
+            Knob::Effects => "Sounds",
+            Knob::Air => "Wind and birds",
             Knob::Resolution => "Drawing resolution",
+            Knob::Detail => "Detail far away",
         }
     }
 
@@ -61,8 +94,9 @@ impl Knob {
         match self {
             Knob::Mouse => (0.2, 3.0, 0.05),
             Knob::View => (45.0, 100.0, 1.0),
-            Knob::Volume => (0.0, 1.0, 0.05),
+            Knob::Volume | Knob::Music | Knob::Effects | Knob::Air => (0.0, 1.0, 0.05),
             Knob::Resolution => (0.5, 1.0, 0.05),
+            Knob::Detail => (0.1, 0.9, 0.1),
         }
     }
 }
@@ -73,16 +107,21 @@ pub enum Flip {
     TapToFly,
     UpsideDown,
     Hints,
+    LampShadows,
+    AlwaysDay,
 }
 
 impl Flip {
-    pub const ALL: [Flip; 3] = [Flip::TapToFly, Flip::UpsideDown, Flip::Hints];
+    pub const ALL: [Flip; 5] =
+        [Flip::TapToFly, Flip::UpsideDown, Flip::Hints, Flip::LampShadows, Flip::AlwaysDay];
 
     pub fn name(self) -> &'static str {
         match self {
             Flip::TapToFly => "Space twice: fly",
             Flip::UpsideDown => "Mouse up looks down",
             Flip::Hints => "Goal and key hints",
+            Flip::LampShadows => "Lamps throw shadows",
+            Flip::AlwaysDay => "Free building: no night",
         }
     }
 }
@@ -93,7 +132,11 @@ impl Settings {
             Knob::Mouse => &mut self.mouse_speed,
             Knob::View => &mut self.view_degrees,
             Knob::Volume => &mut self.volume,
+            Knob::Music => &mut self.music,
+            Knob::Effects => &mut self.effects,
+            Knob::Air => &mut self.air,
             Knob::Resolution => &mut self.resolution,
+            Knob::Detail => &mut self.detail,
         }
     }
 
@@ -102,7 +145,11 @@ impl Settings {
             Knob::Mouse => self.mouse_speed,
             Knob::View => self.view_degrees,
             Knob::Volume => self.volume,
+            Knob::Music => self.music,
+            Knob::Effects => self.effects,
+            Knob::Air => self.air,
             Knob::Resolution => self.resolution,
+            Knob::Detail => self.detail,
         }
     }
 
@@ -123,7 +170,9 @@ impl Settings {
         match k {
             Knob::Mouse => format!("{v:.2}"),
             Knob::View => format!("{v:.0} degrees"),
-            Knob::Volume | Knob::Resolution => format!("{:.0} %", v * 100.0),
+            // 0.9 is the most that the drawing takes.
+            Knob::Detail => format!("{:.0} of 9", v * 10.0),
+            _ => format!("{:.0} %", v * 100.0),
         }
     }
 
@@ -132,6 +181,8 @@ impl Settings {
             Flip::TapToFly => self.tap_to_fly,
             Flip::UpsideDown => self.mouse_upside_down,
             Flip::Hints => self.hints,
+            Flip::LampShadows => self.lamp_shadows,
+            Flip::AlwaysDay => self.always_day,
         }
     }
 
@@ -140,6 +191,8 @@ impl Settings {
             Flip::TapToFly => self.tap_to_fly ^= true,
             Flip::UpsideDown => self.mouse_upside_down ^= true,
             Flip::Hints => self.hints ^= true,
+            Flip::LampShadows => self.lamp_shadows ^= true,
+            Flip::AlwaysDay => self.always_day ^= true,
         }
     }
 

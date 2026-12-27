@@ -1,6 +1,6 @@
 //! The link to Bevy: materials, uploads, lower drawing resolution, camera tremble, time measuring.
 
-use crate::layout::{self, TOTAL};
+use crate::layout;
 use crate::scene::{Staging, VoxelScene};
 use crate::{GridStyle, VoxelCamera};
 use bevy::asset::{RenderAssetUsages, embedded_asset, load_embedded_asset};
@@ -36,17 +36,24 @@ enum Part {
     Crumbs,
 }
 
+/// The planet has its own shaders, so that the island does not pay for bent voxels.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+struct Kind {
+    part: Part,
+    planet: bool,
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
-#[bind_group_data(Part)]
+#[bind_group_data(Kind)]
 struct VoxelMaterial {
     #[storage(0, read_only)]
     data: Handle<ShaderBuffer>,
-    part: Part,
+    kind: Kind,
 }
 
-impl From<&VoxelMaterial> for Part {
-    fn from(m: &VoxelMaterial) -> Part {
-        m.part
+impl From<&VoxelMaterial> for Kind {
+    fn from(m: &VoxelMaterial) -> Kind {
+        m.kind
     }
 }
 
@@ -60,7 +67,7 @@ impl Material for VoxelMaterial {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        if self.part == Part::Ghost { AlphaMode::Blend } else { AlphaMode::Opaque }
+        if self.kind.part == Part::Ghost { AlphaMode::Blend } else { AlphaMode::Opaque }
     }
 
     fn enable_prepass() -> bool {
@@ -77,7 +84,7 @@ impl Material for VoxelMaterial {
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let part = key.bind_group_data;
+        let Kind { part, planet } = key.bind_group_data;
         let (vertex, fragment) = match part {
             Part::World => ("world_vertex", "world_fragment"),
             Part::Grid => ("grid_vertex", "grid_fragment"),
@@ -97,7 +104,10 @@ impl Material for VoxelMaterial {
             Part::Crumbs => Some(Face::Back),
         };
         descriptor.vertex.entry_point = Some(vertex.into());
-        let defs = || layout::FOR_SHADER.map(|(name, value)| ShaderDefVal::UInt(name.into(), value));
+        let defs = || {
+            let numbers = layout::FOR_SHADER.map(|(name, value)| ShaderDefVal::UInt(name.into(), value));
+            numbers.into_iter().chain([ShaderDefVal::Bool("TP_PLANET".into(), planet)])
+        };
         descriptor.vertex.shader_defs.extend(defs());
         if let Some(f) = &mut descriptor.fragment {
             f.entry_point = Some(fragment.into());
@@ -111,7 +121,12 @@ impl Material for VoxelMaterial {
 #[derive(Resource)]
 struct Parts {
     data: Handle<ShaderBuffer>,
+    /// Words in the buffer.
+    length: u32,
+    planet: bool,
     box_mesh: Handle<Mesh>,
+    world: Handle<VoxelMaterial>,
+    crumbs: Handle<VoxelMaterial>,
     grid: Handle<VoxelMaterial>,
     ghost: Handle<VoxelMaterial>,
 }
@@ -128,6 +143,8 @@ const WARM_UP: u32 = 60;
 
 pub(crate) fn build(app: &mut App) {
     load_shader_library!(app, "gpu/data.wesl");
+    load_shader_library!(app, "gpu/bent.wesl");
+    load_shader_library!(app, "gpu/air.wesl");
     load_shader_library!(app, "gpu/shade.wesl");
     embedded_asset!(app, "gpu/voxels.wesl");
     embedded_asset!(app, "gpu/upscale.wesl");
@@ -137,9 +154,13 @@ pub(crate) fn build(app: &mut App) {
     app.add_plugins((MaterialPlugin::<VoxelMaterial>::default(), ExtractComponentPlugin::<VoxelCamera>::default()))
         .add_systems(Startup, set_up)
         .add_systems(PreUpdate, (prepare_camera, read_gpu_time))
-        .add_systems(PostUpdate, (place_grids.before(TransformSystems::Propagate), warm_up.after(crate::crumbs::fly)));
+        .add_systems(PostUpdate, (place_grids.before(TransformSystems::Propagate), (fit_buffer, warm_up).chain().after(crate::crumbs::fly)));
+    let preparing = crate::Preparing(std::sync::Arc::new(u32::MAX.into()));
+    app.insert_resource(preparing.clone());
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render
+        .insert_resource(preparing)
+        .add_systems(Render, count_waiting.in_set(RenderSystems::Cleanup))
         .init_resource::<Uploads>()
         .add_systems(RenderStartup, set_up_upscale)
         .add_systems(ExtractSchedule, extract)
@@ -154,17 +175,21 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(Core3d, upscale.after(Core3dSystems::MainPass).before(Core3dSystems::EarlyPostProcess));
 }
 
+fn count_waiting(cache: Res<PipelineCache>, preparing: Res<crate::Preparing>) {
+    preparing.0.store(cache.waiting_pipelines().count() as u32, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn set_up(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
 ) {
-    let data = buffers.add(ShaderBuffer {
-        label: "voxels".into(),
-        ..ShaderBuffer::with_size(TOTAL as u64 * 4, RenderAssetUsages::RENDER_WORLD)
-    });
-    let mut material = |part| materials.add(VoxelMaterial { data: data.clone(), part });
+    let length = layout::SMALL;
+    let data = buffers.add(new_buffer(length));
+    let mut material =
+        |part| materials.add(VoxelMaterial { data: data.clone(), kind: Kind { part, planet: false } });
+    let (world, crumbs) = (material(Part::World), material(Part::Crumbs));
     let triangle = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(
             Mesh::ATTRIBUTE_POSITION,
@@ -174,42 +199,83 @@ fn set_up(
     commands.spawn((
         Name::new("voxel world"),
         Mesh3d(meshes.add(triangle)),
-        MeshMaterial3d(material(Part::World)),
+        MeshMaterial3d(world.clone()),
         NoFrustumCulling,
     ));
     commands.spawn((
         Name::new("crumbs"),
         CrumbMesh,
         Mesh3d(meshes.add(crumb_mesh())),
-        MeshMaterial3d(material(Part::Crumbs)),
+        MeshMaterial3d(crumbs.clone()),
         NoFrustumCulling,
     ));
     let (grid, ghost) = (material(Part::Grid), material(Part::Ghost));
     let box_mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    for m in [&grid, &ghost] {
-        commands.spawn((
-            Unseen,
-            Mesh3d(box_mesh.clone()),
-            MeshMaterial3d(m.clone()),
-            NoFrustumCulling,
-            Transform::from_scale(Vec3::splat(1e-6)),
-        ));
+    commands.insert_resource(Parts { box_mesh, world, crumbs, grid, ghost, data, length, planet: false });
+}
+
+fn new_buffer(length: u32) -> ShaderBuffer {
+    ShaderBuffer {
+        label: "voxels".into(),
+        ..ShaderBuffer::with_size(length as u64 * 4, RenderAssetUsages::RENDER_WORLD)
     }
-    commands.insert_resource(Parts { box_mesh, grid, ghost, data });
+}
+
+/// Another kind of world can need a longer buffer and other shaders.
+fn fit_buffer(
+    scene: Res<VoxelScene>,
+    mut parts: ResMut<Parts>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut materials: ResMut<Assets<VoxelMaterial>>,
+) {
+    let (length, planet) = (scene.length(), scene.on_planet());
+    if (length, planet) == (parts.length, parts.planet) {
+        return;
+    }
+    if length != parts.length {
+        // The old buffer goes when nobody uses it any more.
+        parts.data = buffers.add(new_buffer(length));
+    }
+    (parts.length, parts.planet) = (length, planet);
+    for h in [&parts.world, &parts.crumbs, &parts.grid, &parts.ghost] {
+        if let Some(mut m) = materials.get_mut(h) {
+            m.data = parts.data.clone();
+            m.kind.planet = planet;
+        }
+    }
 }
 
 /// The graphics card prepares a shader when it is first used. That stopped the browser version
 /// for 0.6 s at the first blast. So crumbs, pieces and preview are all drawn once at the start,
-/// so small that nobody sees them.
+/// so small that nobody sees them. Again when the kind of world changes.
 fn warm_up(
     mut commands: Commands,
     scene: Res<VoxelScene>,
+    parts: Res<Parts>,
     crumbs: Res<crate::Crumbs>,
     unseen: Query<Entity, With<Unseen>>,
     mut mesh: Query<&mut Visibility, With<CrumbMesh>>,
     mut pictures: Local<u32>,
+    mut planet: Local<Option<bool>>,
 ) {
-    if *pictures > WARM_UP || !scene.has_world() {
+    if !scene.has_world() {
+        return;
+    }
+    if *planet != Some(parts.planet) {
+        (*planet, *pictures) = (Some(parts.planet), 0);
+        unseen.iter().for_each(|e| commands.entity(e).despawn());
+        for m in [&parts.grid, &parts.ghost] {
+            commands.spawn((
+                Unseen,
+                Mesh3d(parts.box_mesh.clone()),
+                MeshMaterial3d(m.clone()),
+                NoFrustumCulling,
+                Transform::from_scale(Vec3::splat(1e-6)),
+            ));
+        }
+        mesh.iter_mut().for_each(|mut v| *v = Visibility::Inherited);
+    }
+    if *pictures > WARM_UP {
         return;
     }
     *pictures += 1;
@@ -358,6 +424,10 @@ fn extract(mut main: ResMut<MainWorld>, mut up: ResMut<Uploads>) {
 fn send(mut up: ResMut<Uploads>, buffers: Res<RenderAssets<GpuShaderBuffer>>, queue: Res<RenderQueue>) {
     let Some(gpu) = up.data.and_then(|id| buffers.get(id)) else { return };
     for s in up.waiting.drain(..) {
+        // Meant for the buffer of the world before. The new one gets everything again.
+        if s.length as u64 * 4 != gpu.buffer.size() {
+            continue;
+        }
         for (target, start, count) in s.ranges {
             let words = &s.words[start as usize..(start + count) as usize];
             queue.write_buffer(&gpu.buffer, target as u64 * 4, bytemuck::cast_slice(words));

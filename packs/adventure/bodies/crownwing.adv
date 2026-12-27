@@ -1,0 +1,190 @@
+# The Crownwing. Voxels of 5 cm; x is left, y is up, +z is the front, the feet are at 0.
+# Only the shape is used from here. Behaviour stands in ../beasts.adv.
+key = "crownwing"
+name = "Crownwing"
+voxel_m = 0.05
+width = 0.7
+height = 0.8
+mass = 6
+walk_speed = 1.0
+charge_speed = 6.5
+charge_seconds = 0
+curl_seconds = 0
+dizzy_seconds = 0
+alert_radius = 12
+ram_radius_voxels = 0
+ram_power = 0
+
+[[part]]
+name = "body"
+joint = [0, 8, 0]
+[[part.ball]]
+center = [0, 8.5, -3]
+radius = 4.3
+mat = "core:wool_blue"
+[[part.ball]]
+center = [0, 8.5, 1]
+radius = 5.0
+mat = "core:wool_blue"
+# the white breast
+[[part.ball]]
+center = [0, 7.6, 3]
+radius = 4.4
+mat = "core:wool_white"
+[[part.ball]]
+center = [0, 11, 4]
+radius = 3.2
+mat = "core:wool_white"
+[[part.ball]]
+center = [0, 12.6, 2.4]
+radius = 2.8
+mat = "core:wool_blue"
+
+[[part]]
+name = "head"
+joint = [0, 13, 4]
+[[part.ball]]
+center = [0, 16, 5.5]
+radius = 3.9
+mat = "core:wool_white"
+[[part.ball]]
+center = [0, 17.4, 4.3]
+radius = 3.6
+mat = "core:wool_blue"
+[[part.box]]
+min = [-1, 14, 9]
+size = [2, 2, 2]
+mat = "core:wool_orange"
+[[part.box]]
+min = [-1, 14, 11]
+size = [2, 1, 2]
+mat = "core:wool_orange"
+[[part.box]]
+min = [-4, 16, 5]
+size = [1, 2, 2]
+mat = "core:wool_black"
+[[part.box]]
+min = [3, 16, 5]
+size = [1, 2, 2]
+mat = "core:wool_black"
+# the crown
+[[part.box]]
+min = [-3, 20, 3]
+size = [6, 1, 4]
+mat = "core:wool_yellow"
+[[part.box]]
+min = [-3, 21, 6]
+size = [1, 2, 1]
+mat = "core:wool_yellow"
+[[part.box]]
+min = [2, 21, 6]
+size = [1, 2, 1]
+mat = "core:wool_yellow"
+[[part.box]]
+min = [-1, 21, 6]
+size = [2, 3, 1]
+mat = "core:wool_yellow"
+[[part.box]]
+min = [-3, 21, 3]
+size = [1, 2, 1]
+mat = "core:wool_yellow"
+[[part.box]]
+min = [2, 21, 3]
+size = [1, 2, 1]
+mat = "core:wool_yellow"
+
+[[part]]
+name = "wing_l"
+joint = [4, 11, 2]
+[[part.box]]
+min = [4, 11, -5]
+size = [8, 1, 10]
+mat = "core:wool_blue"
+[[part.box]]
+min = [12, 11, -5]
+size = [6, 1, 8]
+mat = "core:wool_blue"
+[[part.box]]
+min = [18, 11, -5]
+size = [4, 1, 6]
+mat = "core:wool_black"
+[[part.box]]
+min = [4, 11, -7]
+size = [13, 1, 2]
+mat = "core:wool_white"
+[[part.box]]
+min = [4, 12, 2]
+size = [10, 1, 2]
+mat = "core:wool_yellow"
+
+[[part]]
+name = "wing_r"
+joint = [-4, 11, 2]
+[[part.box]]
+min = [-12, 11, -5]
+size = [8, 1, 10]
+mat = "core:wool_blue"
+[[part.box]]
+min = [-18, 11, -5]
+size = [6, 1, 8]
+mat = "core:wool_blue"
+[[part.box]]
+min = [-22, 11, -5]
+size = [4, 1, 6]
+mat = "core:wool_black"
+[[part.box]]
+min = [-17, 11, -7]
+size = [13, 1, 2]
+mat = "core:wool_white"
+[[part.box]]
+min = [-14, 12, 2]
+size = [10, 1, 2]
+mat = "core:wool_yellow"
+
+[[part]]
+name = "tail"
+joint = [0, 9, -6]
+[[part.box]]
+min = [-2, 9, -12]
+size = [4, 1, 6]
+mat = "core:wool_blue"
+[[part.box]]
+min = [-4, 9, -16]
+size = [3, 1, 5]
+mat = "core:wool_blue"
+[[part.box]]
+min = [1, 9, -16]
+size = [3, 1, 5]
+mat = "core:wool_blue"
+[[part.box]]
+min = [-4, 9, -17]
+size = [3, 1, 1]
+mat = "core:wool_yellow"
+[[part.box]]
+min = [1, 9, -17]
+size = [3, 1, 1]
+mat = "core:wool_yellow"
+
+[[part]]
+name = "leg_l"
+joint = [2, 4, 0]
+[[part.box]]
+min = [1, 0, 0]
+size = [1, 5, 1]
+mat = "core:wool_orange"
+[[part.box]]
+min = [1, 0, 0]
+size = [2, 1, 3]
+mat = "core:wool_orange"
+
+[[part]]
+name = "leg_r"
+joint = [-2, 4, 0]
+[[part.box]]
+min = [-2, 0, 0]
+size = [1, 5, 1]
+mat = "core:wool_orange"
+[[part.box]]
+min = [-3, 0, 0]
+size = [2, 1, 3]
+mat = "core:wool_orange"

@@ -1,0 +1,46 @@
+# Parts, ropes and wires of prefabs/gate.toml. This file is TOML.
+
+[[part]]
+key = "contraptions:strong_hinge"
+min = [4, 2, 1]
+size = [1, 4, 2]
+out = [1, 0, 0]
+axis = [0, 1, 0]
+
+[[part]]
+key = "contraptions:strong_hinge"
+min = [20, 2, 1]
+size = [1, 4, 2]
+out = [-1, 0, 0]
+axis = [0, 1, 0]
+
+[[part]]
+key = "contraptions:strong_hinge"
+min = [4, 8, 1]
+size = [1, 4, 2]
+out = [1, 0, 0]
+axis = [0, 1, 0]
+
+[[part]]
+key = "contraptions:strong_hinge"
+min = [20, 8, 1]
+size = [1, 4, 2]
+out = [-1, 0, 0]
+axis = [0, 1, 0]
+
+[[part]]
+key = "contraptions:switch"
+min = [1, 5, 4]
+size = [1, 2, 1]
+out = [0, 0, 1]
+axis = [0, 0, 1]
+
+# Numbers of the parts above, the first one is 0.
+[[wire]]
+from = 4
+to = 0
+
+# Numbers of the parts above, the first one is 0.
+[[wire]]
+from = 4
+to = 1

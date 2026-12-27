@@ -1,0 +1,29 @@
+# Parts, ropes and wires of prefabs/cart.toml. This file is TOML.
+
+[[part]]
+key = "contraptions:wheel_axle"
+min = [3, 3, 8]
+size = [2, 2, 1]
+out = [0, 0, 1]
+axis = [0, 0, 1]
+
+[[part]]
+key = "contraptions:wheel_axle"
+min = [15, 3, 8]
+size = [2, 2, 1]
+out = [0, 0, 1]
+axis = [0, 0, 1]
+
+[[part]]
+key = "contraptions:wheel_axle"
+min = [3, 3, 1]
+size = [2, 2, 1]
+out = [0, 0, -1]
+axis = [0, 0, -1]
+
+[[part]]
+key = "contraptions:wheel_axle"
+min = [15, 3, 1]
+size = [2, 2, 1]
+out = [0, 0, -1]
+axis = [0, 0, -1]

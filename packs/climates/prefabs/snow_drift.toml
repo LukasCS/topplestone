@@ -1,0 +1,13 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [0, 1, 0]
+
+[[ball]]
+center = [0, 0, 0]
+radius = 3.4
+mat = "snow"
+only_empty = true
+[[ball]]
+center = [3, 0, 1]
+radius = 2.6
+mat = "snow"
+only_empty = true

@@ -95,6 +95,144 @@ fn beast_ram() {
     assert!(far > 3.0, "it flew {far} m");
 }
 
+/// Table, fire and chest stand where they were put, on every size of planet.
+#[test]
+fn stations_stand_everywhere() {
+    use tp_sim::{LifeCommand, PlanetSize};
+    for size in [PlanetSize::Test, PlanetSize::Small, PlanetSize::Big] {
+        let mut r = Robot::new(SimConfig::planet(1, size), PackSet::builtin());
+        let m = r.sim.landmarks().clone();
+        let info = *r.sim.world().info();
+        let up = info.up_at(m.player);
+        let ahead = tp_sim::tp_adventure::level(m.player_look, up).normalize();
+        for (i, name) in ["workbench", "campfire", "chest"].into_iter().enumerate() {
+            let p = m.player + ahead * 5.0 + ahead.cross(up) * (i as f32 * 3.0 - 3.0);
+            let up = info.up_at(p);
+            let from = p + up * 20.0;
+            let far = r.sim.world().raycast(r.sim.mats(), from, -up, 60.0).unwrap().distance;
+            let at = from - up * far;
+            let solid = |r: &Robot| {
+                let near = (0..4000).map(|k| IVec3::new(k % 20 - 10, k / 400 - 2, k / 20 % 20 - 10));
+                let v = info.voxel_at(at + up * 0.1);
+                near.filter(|d| r.sim.mats().is_solid(r.sim.world().get(v + *d))).count()
+            };
+            let before = solid(&r);
+            r.events.clear();
+            r.act(&[Command::Life(LifeCommand::SetUp { station: format!("adventure:{name}"), at })]);
+            r.wait(1.0);
+            println!("{size:?} {name}: {} voxels, {:?}", solid(&r) - before, r.events);
+            assert!(solid(&r) >= before + 10, "{size:?} {name} at {at}: {:?}", r.sim.adventure().stations);
+        }
+    }
+}
+
+/// The cart of the bag is built, a creature is made tame and pulls it, and a save keeps that.
+#[test]
+fn a_tame_one_pulls_the_cart() {
+    use tp_sim::tp_adventure::tame::Order;
+    use tp_sim::{LifeCommand, Mode};
+    let mut r = flat(|_, _| {});
+    r.act(&[Command::SetMode { mode: Mode::Adventure }]);
+    r.act(&[Command::Teleport { feet: Vec3::new(24.0, 8.0, 32.0) }]);
+    for (key, n) in [("adventure:cart", 1), ("adventure:harness", 1), ("adventure:berry", 30), ("adventure:baked_root", 30)] {
+        r.sim.put_into_bag(key, n);
+    }
+    let slot = |r: &Robot, key: &str| {
+        r.sim.adventure().bag.slots.iter().position(|s| s.as_ref().is_some_and(|s| s.key == key)).unwrap()
+    };
+    r.act(&[Command::Look { dir: Vec3::X }]);
+    let life = |c| [Command::Life(c)];
+    r.act(&life(LifeCommand::SetUp { station: "adventure:cart".into(), at: Vec3::new(30.0, 8.0, 32.0) }));
+    let rules = r.sim.rules().clone();
+    assert_eq!(r.sim.adventure().bag.count(&rules, "adventure:cart"), 0, "{:?}", r.events);
+    assert!(r.sim.machines().parts().count() >= 4);
+
+    r.act(&[Command::Spawn { creature: "core:tumbleback".into(), at: Vec3::new(27.5, 8.0, 35.5) }]);
+    let number = r.sim.beasts()[0].number;
+    let tame = |r: &Robot| r.sim.adventure().tames.iter().any(|t| t.beast == number && t.is_tame());
+    for _ in 0..40 {
+        let at = r.sim.beasts()[0].walker.pos;
+        let feet = r.sim.player().pos;
+        if feet.distance(at) > 4.0 {
+            r.act(&[Command::Teleport { feet: at + Vec3::new(0.0, 0.0, 3.0) }]);
+        }
+        for key in ["adventure:berry", "adventure:baked_root"] {
+            let slot = slot(&r, key);
+            r.act(&life(LifeCommand::Feed { beast: number, slot }));
+        }
+        r.wait(5.0);
+        if tame(&r) {
+            break;
+        }
+    }
+    assert!(tame(&r), "{:?}", r.sim.adventure().tames);
+    // Lead it to the cart if it went away.
+    r.act(&[Command::Teleport { feet: Vec3::new(30.0, 8.0, 35.0) }]);
+    r.wait(12.0);
+    let harness = slot(&r, "adventure:harness");
+    r.act(&life(LifeCommand::Feed { beast: number, slot: harness }));
+    let order = r.sim.adventure().tames[0].order;
+    let Order::Pull { cart } = order else { panic!("{order:?} {:?}", r.events) };
+    let place = |r: &Robot, id| r.sim.bodies().center(tp_core::BodyId(id));
+    let from = place(&r, cart);
+    r.act(&[Command::Teleport { feet: Vec3::new(50.0, 8.0, 32.0) }]);
+    r.wait(8.0);
+    let far = place(&r, cart).distance(from);
+    assert!(far > 5.0, "the cart rolled {far} m, {:?}", r.sim.beasts()[0].walker.pos);
+    assert!(matches!(r.sim.adventure().tames[0].order, Order::Pull { .. }));
+
+    let bytes = tp_sim::tp_save::encode(&r.sim.to_save());
+    let save = tp_sim::tp_save::decode(&bytes).unwrap();
+    let again = tp_sim::Sim::from_save(save, PackSet::builtin(), tp_core::Caps::here()).unwrap();
+    let Order::Pull { cart: now } = again.adventure().tames[0].order else { panic!("untied by the save") };
+    assert!(again.bodies().contains(tp_core::BodyId(now)));
+}
+
+/// Whole machines stand and work on the flat island and on the round planet.
+#[test]
+fn machines_stand_everywhere() {
+    use tp_sim::{MachineCommand, PlanetSize};
+    let mut stood = 0;
+    let kinds = ["gate", "windmill", "crane", "wrecking_ball", "cart", "mine_cart"];
+    for (name, i) in kinds.iter().flat_map(|k| (0..4).map(move |i| (*k, i))) {
+        let mut r = match i {
+            0 | 1 => flat(|_, _| {}),
+            _ => Robot::new(SimConfig::planet(1, PlanetSize::Test), PackSet::builtin()),
+        };
+        let info = *r.sim.world().info();
+        let (home, look) = if info.is_planet() {
+            let m = r.sim.landmarks();
+            (m.player, m.player_look)
+        } else {
+            (Vec3::new(20.0 + i as f32 * 0.5, 8.0, 32.0), Vec3::X)
+        };
+        let up = info.up_at(home);
+        let ahead = tp_sim::tp_adventure::level(look, up).normalize();
+        let p = home + ahead * (10.0 + i as f32 * 0.5);
+        let p = p + info.up_at(p) * 20.0;
+        let down = -info.up_at(p);
+        let far = r.sim.world().raycast(r.sim.mats(), p, down, 60.0).unwrap().distance;
+        let at = info.voxel_at(p + down * (far - 0.12));
+        r.act(&[Command::Teleport { feet: home + up }]);
+        r.events.clear();
+        let key = format!("contraptions:{name}");
+        r.act(&[Command::Machine(MachineCommand::Stamp { key, at, turns: 0, mirror: false })]);
+        if i > 1 && r.saw(|e| matches!(e, Event::Message(m) if m.contains("no room"))) {
+            // Something of the planet stands there.
+            continue;
+        }
+        stood += (i > 1) as u32;
+        assert!(r.saw(|e| matches!(e, Event::Placed { .. })), "{name} {i}: {:?}", r.events);
+        r.wait(6.0);
+        let loose = r.events.iter().filter(|e| matches!(e, Event::Loose { .. })).count();
+        let parts = r.sim.machines().parts().count();
+        println!("{name} {i}: {parts} parts, {loose} fell");
+        assert_eq!(loose, 0, "{name} {i}: {:?}", r.events);
+        assert!(parts > 0);
+    }
+    assert!(stood >= 6, "only {stood} stood on the planet");
+}
+
 #[test]
 fn beast_notices_noise_and_knocks_over() {
     let mut r = flat(|_, _| {});
@@ -132,6 +270,6 @@ fn round_without_frostwood() {
     assert!(packs.problems.is_empty(), "{:?}", packs.problems);
     assert_eq!(packs.packs.len(), 1);
     assert!(packs.mats.find("frostwood:frost_log").is_none());
-    let mut r = Robot::new(SimConfig { seed: 1, size: WorldSize::Test, ..SimConfig::default() }, packs);
+    let mut r = Robot::new(SimConfig::island(1, WorldSize::Test), packs);
     assert_eq!(r.play_round(), Ok(()));
 }

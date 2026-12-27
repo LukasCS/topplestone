@@ -2,15 +2,23 @@ use glam::IVec3;
 use tp_core::{BRICK_V, VoxelGrid, voxel_in_brick};
 
 const NONE: u32 = u32::MAX;
+/// Bricks of one chunk.
+const TABLE: usize = 64;
 
 /// A set of world voxels, stored as 512 bits per brick. A voxel can be in it only once,
 /// so it can never grow beyond the world. The order is fixed: brick by brick, first in, first out.
+///
+/// It holds true addresses only. [`VoxelSet::insert`] finds the true address of a place beside a
+/// face of the planet by itself; ask for others with an address from `WorldInfo::canon`.
 #[derive(Clone, Default)]
 pub struct VoxelSet {
     /// Size of the world in bricks. Zero until the first use.
     size: IVec3,
-    /// For each brick of the world its place in `bricks`, or `NONE`.
-    slots: Vec<u32>,
+    /// For each chunk of the world the number of its table, or `NONE`. Tables are made for the
+    /// chunks that are used, because the large planet has 16 million bricks.
+    top: Vec<u32>,
+    /// For each brick of a chunk its place in `bricks`, or `NONE`.
+    tables: Vec<[u32; TABLE]>,
     /// World places of the bricks in use.
     bricks: Vec<IVec3>,
     bits: Vec<[u64; 8]>,
@@ -32,10 +40,33 @@ impl VoxelSet {
         self.count == 0
     }
 
+    /// Number of the chunk and place of the brick in it.
     #[inline]
-    fn index(&self, brick: IVec3) -> Option<usize> {
+    fn index(&self, brick: IVec3) -> Option<(usize, usize)> {
         let (b, s) = (brick.as_uvec3(), self.size.as_uvec3());
-        (b.x < s.x && b.y < s.y && b.z < s.z).then(|| (b.x + s.x * (b.z + s.z * b.y)) as usize)
+        (b.x < s.x && b.y < s.y && b.z < s.z).then(|| {
+            let (sx, sz) = ((s.x + 3) >> 2, (s.z + 3) >> 2);
+            let chunk = (b.x >> 2) + sx * ((b.z >> 2) + sz * (b.y >> 2));
+            (chunk as usize, ((b.x & 3) + 4 * (b.z & 3) + 16 * (b.y & 3)) as usize)
+        })
+    }
+
+    #[inline]
+    fn slot(&self, brick: IVec3) -> u32 {
+        let Some((chunk, i)) = self.index(brick) else { return NONE };
+        match self.top[chunk] {
+            NONE => NONE,
+            table => self.tables[table as usize][i],
+        }
+    }
+
+    fn put(&mut self, brick: IVec3, slot: u32) {
+        let Some((chunk, i)) = self.index(brick) else { return };
+        if self.top[chunk] == NONE {
+            self.top[chunk] = self.tables.len() as u32;
+            self.tables.push([NONE; TABLE]);
+        }
+        self.tables[self.top[chunk] as usize][i] = slot;
     }
 
     /// True if the voxel is new. Places outside the world are refused.
@@ -44,19 +75,29 @@ impl VoxelSet {
         if self.size != w.size_bricks() {
             *self = VoxelSet {
                 size: w.size_bricks(),
-                slots: vec![NONE; w.brick_count() as usize],
+                top: vec![NONE; w.chunk_count() as usize],
                 ..VoxelSet::default()
             };
         }
-        let Some(brick) = self.index(v >> 3) else { return false };
-        let slot = &mut self.slots[brick];
-        if *slot == NONE {
-            *slot = self.bricks.len() as u32;
-            self.bricks.push(v >> 3);
+        let v = if w.info().is_planet() {
+            let Some(v) = w.info().canon(v) else { return false };
+            v
+        } else {
+            v
+        };
+        let brick: IVec3 = v >> 3;
+        if self.index(brick).is_none() {
+            return false;
+        }
+        let mut slot = self.slot(brick);
+        if slot == NONE {
+            slot = self.bricks.len() as u32;
+            self.put(brick, slot);
+            self.bricks.push(brick);
             self.bits.push([0; 8]);
         }
         let i = voxel_in_brick(v);
-        let word = &mut self.bits[*slot as usize][i >> 6];
+        let word = &mut self.bits[slot as usize][i >> 6];
         let bit = 1u64 << (i & 63);
         let new = *word & bit == 0;
         *word |= bit;
@@ -70,7 +111,7 @@ impl VoxelSet {
         if self.count == 0 {
             return None;
         }
-        let slot = self.slots[self.index(v >> 3)?];
+        let slot = self.slot(v >> 3);
         let i = voxel_in_brick(v);
         (slot != NONE).then_some((slot as usize, i >> 6, 1 << (i & 63)))
     }
@@ -126,16 +167,12 @@ impl VoxelSet {
             return;
         }
         for i in 0..done {
-            if let Some(b) = self.index(self.bricks[i]) {
-                self.slots[b] = NONE;
-            }
+            self.put(self.bricks[i], NONE);
         }
         self.bricks.drain(..done);
         self.bits.drain(..done);
         for i in 0..self.bricks.len() {
-            if let Some(b) = self.index(self.bricks[i]) {
-                self.slots[b] = i as u32;
-            }
+            self.put(self.bricks[i], i as u32);
         }
     }
 }

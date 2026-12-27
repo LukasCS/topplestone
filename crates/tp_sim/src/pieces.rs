@@ -6,8 +6,7 @@ use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 use tp_break::{Budget, Loose};
 use tp_core::{
-    BodyId, Caps, Cause, Change, Edits, Mat, Piece, VOXEL_M, VoxelGrid, leaf_bit, voxel_at,
-    voxel_center, voxel_corner,
+    BodyId, Caps, Cause, Change, Edits, Mat, Piece, VOXEL_M, VoxelGrid, WorldInfo, WorldShape, leaf_bit,
 };
 
 /// Loose parts that may hang in place while all bodies are used up.
@@ -77,10 +76,10 @@ impl Pieces {
     }
 }
 
-/// The voxels of a Heart as leaves and bits.
-fn heart_leaves(at: IVec3) -> HashMap<IVec3, u64> {
+/// The voxels of a Heart as leaves and bits, with true addresses.
+fn heart_leaves(info: &WorldInfo, at: IVec3) -> HashMap<IVec3, u64> {
     let mut out = HashMap::new();
-    for v in heart_voxels(at) {
+    for v in heart_voxels(at).filter_map(|v| info.canon(v)) {
         let p = v & 3;
         *out.entry(v >> 2).or_default() |= 1 << leaf_bit(p.x, p.y, p.z);
     }
@@ -89,6 +88,20 @@ fn heart_leaves(at: IVec3) -> HashMap<IVec3, u64> {
 
 pub(crate) fn heart_voxels(at: IVec3) -> impl Iterator<Item = IVec3> {
     (0..8).map(move |i| at + IVec3::new(i & 1, i >> 1 & 1, i >> 2))
+}
+
+/// The voxel of a piece that was at this voxel of the world.
+pub(crate) fn to_local(p: &Piece, v: IVec3) -> Option<IVec3> {
+    match &p.grid.info().shape {
+        WorldShape::Patch(patch) => patch.from_home(v).map(|h| h.0),
+        _ => Some(v - p.origin),
+    }
+}
+
+/// Lowest corner of a Heart of the world in the grid of a piece that was cut out of it.
+pub(crate) fn heart_in(p: &Piece, at: IVec3) -> Option<IVec3> {
+    let low = heart_voxels(at).filter_map(|v| to_local(p, v)).reduce(IVec3::min)?;
+    (p.grid.get(low) == Mat::HEART).then_some(low)
 }
 
 fn heart_piece(origin: IVec3) -> Piece {
@@ -108,8 +121,7 @@ impl Sim {
         }
         let e = std::mem::take(&mut self.log.rules);
         let mut budget = Budget::from(self.cfg.caps);
-        let heart = matches!(self.goal.heart, HeartState::Awake { .. }) as usize;
-        if self.bodies.len() > heart {
+        if self.bodies.len() > self.kept_bodies() {
             // The physics needs its share of the time too. What is left over is done next tick.
             budget.leaves /= BUSY_SHARE;
             budget.spans /= BUSY_SHARE;
@@ -140,9 +152,16 @@ impl Sim {
                 self.to_rubble(&part);
             }
         }
-        if let Some(at) = split {
-            self.heart_alone(at, out);
+        for i in split {
+            self.heart_alone(i, out);
         }
+    }
+
+    /// Bodies that are always there: awake Hearts, the walking stone, carts.
+    pub(crate) fn kept_bodies(&self) -> usize {
+        let hearts = self.hearts.iter().filter(|h| matches!(h.state, HeartState::Awake { .. })).count();
+        let walks = self.strider.is_some() as usize;
+        hearts + walks + self.machines.body_numbers().len()
     }
 
     /// The water below a float went away: the break rules look at it like at any part that
@@ -162,15 +181,16 @@ impl Sim {
 
     /// Remembers a landed part if it has fresh water below it, or if running water carried it
     /// and is gone already.
-    fn note_float(&mut self, landed: &[Change]) {
+    pub(crate) fn note_float(&mut self, landed: &[Change]) {
         let (w, t) = (&self.world, &self.packs.mats);
-        let below = landed.iter().map(|c| c.at + w.down_at(c.at).step());
+        let info = w.info();
+        let below = landed.iter().filter_map(|c| info.step(c.at, IVec3::NEG_Y));
         let mut places: Vec<IVec3> = below.clone().filter(|&v| w.get(v) == Mat::WATER).collect();
         if places.is_empty() {
             let own: HashSet<IVec3> = landed.iter().map(|c| c.at).collect();
             let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
             let holds = |v: IVec3| (t.is_solid(w.get(v)) || w.get(v) == Mat::SEA) && !own.contains(&v);
-            if landed.iter().any(|c| sides.iter().any(|&s| holds(c.at + s))) {
+            if landed.iter().any(|c| sides.iter().any(|&s| info.step(c.at, s).is_some_and(holds))) {
                 return;
             }
             places.extend(below.filter(|&v| w.contains(v) && w.get(v).is_air()));
@@ -216,41 +236,61 @@ impl Sim {
         }
     }
 
+    fn sleeping(&self) -> impl Iterator<Item = (usize, IVec3)> + '_ {
+        self.hearts.iter().enumerate().filter_map(|(i, h)| match h.state {
+            HeartState::Asleep { at } => Some((i, at)),
+            _ => None,
+        })
+    }
+
     fn has_heart(&self, part: &Loose) -> bool {
-        let HeartState::Asleep { at } = self.goal.heart else { return false };
-        let heart = heart_leaves(at);
-        part.leaves.iter().any(|(l, m)| heart.get(l).is_some_and(|h| h & m != 0))
+        self.sleeping().any(|(_, at)| {
+            let heart = heart_leaves(self.world.info(), at);
+            part.leaves.iter().any(|(l, m)| heart.get(l).is_some_and(|h| h & m != 0))
+        })
     }
 
     /// A very large part is cut on a grid, and that cut can go through the Heart. Then the
-    /// Heart is left out of all parts. Returns its place in that case.
-    fn keep_heart_whole(&self, parts: &mut [Loose]) -> Option<IVec3> {
-        let HeartState::Asleep { at } = self.goal.heart else { return None };
-        let heart = heart_leaves(at);
-        let inside = |p: &Loose| -> u32 {
-            p.leaves.iter().map(|(l, m)| (heart.get(l).unwrap_or(&0) & m).count_ones()).sum()
-        };
-        if !parts.iter().any(|p| (1..8).contains(&inside(p))) {
-            return None;
+    /// Heart is left out of all parts. Returns the Hearts for which that happened.
+    fn keep_heart_whole(&self, parts: &mut [Loose]) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (i, at) in self.sleeping() {
+            let heart = heart_leaves(self.world.info(), at);
+            let inside = |p: &Loose| -> u32 {
+                p.leaves.iter().map(|(l, m)| (heart.get(l).unwrap_or(&0) & m).count_ones()).sum()
+            };
+            if !parts.iter().any(|p| (1..8).contains(&inside(p))) {
+                continue;
+            }
+            for (leaf, mask) in parts.iter_mut().flat_map(|p| &mut p.leaves) {
+                *mask &= !heart.get(leaf).unwrap_or(&0);
+            }
+            out.push(i);
         }
-        for (leaf, mask) in parts.iter_mut().flat_map(|p| &mut p.leaves) {
-            *mask &= !heart.get(leaf).unwrap_or(&0);
-        }
-        Some(at)
+        out
     }
 
     /// Takes the Heart out of the world as a piece of its own, still asleep.
-    fn heart_alone(&mut self, at: IVec3, out: &mut StepOut) {
+    fn heart_alone(&mut self, i: usize, out: &mut StepOut) {
+        let HeartState::Asleep { at } = self.hearts[i].state else { return };
+        let (place, rot) = self.heart_pose(crate::hands::heart_middle(self.world.info(), at));
         let mut e = Edits::new();
         for v in heart_voxels(at) {
             e.set(&mut self.world, v, Mat::AIR);
         }
         self.log.all(&e);
         self.make_room(out);
-        if let Some(id) = self.bodies.add(&self.packs.mats, heart_piece(at), Vec3::ZERO, Vec3::ZERO) {
+        let piece = heart_piece(IVec3::ZERO);
+        if let Some(id) = self.bodies.add_at(&self.packs.mats, piece, place, rot, Vec3::ZERO, Vec3::ZERO) {
             out.added.push(id);
-            self.goal.heart = HeartState::Falling { body: id, at: IVec3::ZERO };
+            self.hearts[i].state = HeartState::Falling { body: id, at: IVec3::ZERO };
         }
+    }
+
+    /// Corner and turn of a Heart of its own that stands upright around this point.
+    pub(crate) fn heart_pose(&self, middle: Vec3) -> (Vec3, glam::Quat) {
+        let rot = glam::Quat::from_rotation_arc(Vec3::Y, self.world.info().up_at(middle));
+        (middle - rot * Vec3::splat(VOXEL_M), rot)
     }
 
     /// Fewer than 8 voxels: only crumbs that fly and are gone.
@@ -258,11 +298,12 @@ impl Sim {
         let mut e = Edits::new();
         tp_break::take_out(&mut self.world, part, &mut e);
         self.log.not_rules(&e);
-        self.crumbs(crate::edits::olds(&e.changes), out);
+        self.fell_apart(&e.changes);
+        self.crumbs(self.describe(crate::edits::olds(&e.changes)), out);
     }
 
-    fn crumbs(&mut self, voxels: impl Iterator<Item = (IVec3, Mat)>, out: &mut StepOut) {
-        if let Some((at, mat, voxels)) = Sim::describe(voxels) {
+    fn crumbs(&mut self, what: Option<(Vec3, Mat, u32)>, out: &mut StepOut) {
+        if let Some((at, mat, voxels)) = what {
             out.small(Event::Broke { at, mat, voxels });
             self.goal.toppled += voxels as u64;
         }
@@ -279,28 +320,31 @@ impl Sim {
         } else {
             self.log.all(&e);
         }
-        let origin = piece.origin;
-        piece.burning = burning.into_iter().map(|v| v - origin).collect();
-        let Some((at, mat, voxels)) = Sim::describe(crate::edits::olds(&e.changes)) else { return };
-        let heart = match self.goal.heart {
-            HeartState::Asleep { at } if piece.grid.get(at - origin) == Mat::HEART => Some(at),
-            _ => None,
-        };
+        piece.burning = burning.into_iter().filter_map(|v| to_local(&piece, v)).collect();
+        let what = self.describe(crate::edits::olds(&e.changes));
+        let Some((at, mat, voxels)) = what else { return };
+        let hearts: Vec<(usize, IVec3)> =
+            self.sleeping().filter_map(|(i, at)| Some((i, heart_in(&piece, at)?))).collect();
         self.pieces.moved += voxels;
-        if voxels < Caps::MIN_BODY_VOXELS && heart.is_none() {
-            return self.crumbs(crate::edits::olds(&e.changes), out);
+        if voxels < Caps::MIN_BODY_VOXELS && hearts.is_empty() {
+            return self.crumbs(what, out);
         }
-        if heart.is_some() {
+        if !hearts.is_empty() {
             self.make_room(out);
         }
         piece.cause = self.impact.cause_at(at, self.steps).unwrap_or(part.cause);
         let cause = piece.cause;
         let (vel, spin) = if part.cause == Cause::Balance { self.tip(part, at) } else { Default::default() };
+        let copy = (!self.machines.is_empty()).then(|| piece.clone());
         let Some(id) = self.bodies.add(&self.packs.mats, piece, vel, spin) else { return };
+        if let Some(piece) = copy {
+            self.machines.came_loose(&piece, id);
+        }
         out.added.push(id);
+        self.mods_piece(id, false);
         self.goal.toppled += voxels as u64;
-        if let Some(at) = heart {
-            self.goal.heart = HeartState::Falling { body: id, at: at - origin };
+        for (i, at) in hearts {
+            self.hearts[i].state = HeartState::Falling { body: id, at };
         }
         if voxels >= LOUD_VOXELS {
             self.noises.push(at);
@@ -316,12 +360,12 @@ impl Sim {
     /// Its middle is only just outside of its foot. Without this it could stand there like a
     /// pencil on its tip, count as resting, and become ground again.
     fn tip(&self, part: &Loose, middle: Vec3) -> (Vec3, Vec3) {
-        let down = self.down(middle);
-        let (up, step) = (down.up(), down.step());
+        let info = self.world.info();
+        let up = info.up_at(middle);
         let (mut sum, mut n) = (Vec3::ZERO, 0.0);
         for v in part.voxels() {
-            if self.packs.mats.is_solid(self.world.get(v + step)) {
-                sum += voxel_center(v);
+            if self.packs.mats.is_solid(self.world.get(v + IVec3::NEG_Y)) {
+                sum += info.center(v);
                 n += 1.0;
             }
         }
@@ -347,15 +391,18 @@ impl Sim {
     }
 
     /// The Heart must always get a place. The smallest other body becomes rubble.
-    fn make_room(&mut self, out: &mut StepOut) {
+    pub(crate) fn make_room(&mut self, out: &mut StepOut) {
         if self.bodies.has_room() {
             return;
         }
         let size = |id: &BodyId| self.bodies.piece(*id).map_or(0, |p| p.grid.solid_count());
+        let mine = self.machines.body_numbers();
+        let walks = self.strider.as_ref().map(|s| s.1);
         let least = self
             .bodies
             .ids()
             .filter(|&id| self.held() != Some(id) && !self.is_heart_body(id))
+            .filter(|id| !mine.contains(id) && walks != Some(*id))
             .min_by_key(size);
         if let Some(id) = least {
             let (pos, rot) = self.bodies.pose(id);
@@ -366,14 +413,33 @@ impl Sim {
     }
 
     pub(crate) fn is_heart_body(&self, id: BodyId) -> bool {
-        matches!(self.goal.heart, HeartState::Falling { body, .. } | HeartState::Awake { body } if body == id)
+        self.heart_of_body(id).is_some()
+    }
+
+    /// The Heart that this body is, or that sleeps in it.
+    pub(crate) fn heart_of_body(&self, id: BodyId) -> Option<usize> {
+        let is = |s: &HeartState| {
+            matches!(*s, HeartState::Falling { body, .. } | HeartState::Awake { body } if body == id)
+        };
+        self.hearts.iter().position(|h| is(&h.state))
+    }
+
+    pub(crate) fn is_awake_heart(&self, id: BodyId) -> bool {
+        self.hearts.iter().any(|h| matches!(h.state, HeartState::Awake { body } if body == id))
+    }
+
+    /// Where the voxels of a body lie in the world now.
+    pub(crate) fn body_point(&self, id: BodyId, v: IVec3) -> Vec3 {
+        let (pos, rot) = self.bodies.pose(id);
+        let info = self.bodies.piece(id).map(|p| *p.grid.info());
+        pos + rot * info.map_or(tp_core::voxel_center(v), |i| i.center(v))
     }
 
     /// Writes the voxels of a grid that has no body any more into the world as rubble.
     fn rubble_at(&mut self, grid: &VoxelGrid, pos: Vec3, rot: glam::Quat) {
         let mut e = Edits::new();
         for (v, m) in grid.filled() {
-            let at = voxel_at(pos + rot * voxel_center(v));
+            let at = self.world.info().voxel_at(pos + rot * grid.info().center(v));
             if m != Mat::HEART && !self.packs.mats.is_solid(self.world.get(at)) {
                 e.set(&mut self.world, at, Mat::RUBBLE);
             }
@@ -389,6 +455,10 @@ impl Sim {
             self.held = None;
         }
         self.impact.forget(id);
+        self.machines.forget_body(id);
+        if self.strider.as_ref().is_some_and(|s| s.1 == id) {
+            self.strider = None;
+        }
         Some(piece)
     }
 
@@ -422,23 +492,39 @@ impl Sim {
             Some(Held::Body { id: h, .. }) if h == id => self.held,
             _ => None,
         };
-        let heart = match self.goal.heart {
-            HeartState::Falling { body, at } if body == id => Some(at),
-            _ => None,
-        };
+        let hearts: Vec<(usize, IVec3)> = self
+            .hearts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| match h.state {
+                HeartState::Falling { body, at } if body == id => Some((i, at)),
+                _ => None,
+            })
+            .collect();
+        // The contraptions still need to know which body it was.
+        let machines = std::mem::take(&mut self.machines);
+        let strider = self.strider.take();
+        let info = *grid.info();
         let Some(old) = self.remove_body(id, out) else { return };
+        self.machines = machines;
         let mut held = held;
+        let mut children: Vec<(BodyId, IVec3)> = Vec::new();
         // The part with the Heart first, so that it gets a place.
-        let holds = |p: &Piece| heart.is_some_and(|h| p.grid.get(h - p.origin) == Mat::HEART);
+        let holds = |p: &Piece| hearts.iter().any(|(_, h)| p.grid.get(*h - p.origin) == Mat::HEART);
         parts.sort_by_key(|p| !holds(p));
         for mut p in parts {
-            let place = pos + rot * voxel_corner(p.origin);
+            let place = pos + rot * info.corner(p.origin);
             let origin = p.origin;
             let mine = holds(&p);
             if p.grid.solid_count() < Caps::MIN_BODY_VOXELS && !mine {
-                let voxels = p.grid.filled().map(|(v, m)| (voxel_at(place + rot * voxel_center(v)), m));
-                let voxels: Vec<_> = voxels.collect();
-                self.crumbs(voxels.into_iter(), out);
+                let here = p.grid.info();
+                let (mut sum, mut n, mut most) = (Vec3::ZERO, 0u32, Mat::RUBBLE);
+                for (v, m) in p.grid.filled() {
+                    sum += place + rot * here.center(v);
+                    n += 1;
+                    most = m;
+                }
+                self.crumbs((n > 0).then(|| (sum / n as f32, most, n)), out);
                 continue;
             }
             if !self.bodies.has_room() {
@@ -457,12 +543,25 @@ impl Sim {
             let at = self.bodies.center(new);
             self.bodies.set_velocity(new, vel + spin.cross(at - center), spin);
             out.added.push(new);
-            if let (Some(h), true) = (heart, mine) {
-                self.goal.heart = HeartState::Falling { body: new, at: h - origin };
+            children.push((new, origin));
+            let there = self.bodies.piece(new).map(|p| &p.grid);
+            let there: Vec<(usize, IVec3)> = hearts
+                .iter()
+                .map(|(i, h)| (*i, *h - origin))
+                .filter(|(_, h)| there.is_some_and(|g| g.get(*h) == Mat::HEART))
+                .collect();
+            for (i, at) in there {
+                self.hearts[i].state = HeartState::Falling { body: new, at };
             }
             if let Some(Held::Body { away, rot, stuck, .. }) = held.take() {
                 self.held = Some(Held::Body { id: new, away, rot, stuck });
             }
+        }
+        if !self.machines.is_empty() {
+            self.machines.body_split(id, &info, &children, &self.bodies);
+        }
+        if let Some((s, body)) = strider {
+            self.strider_split(s, body, id, &info, &children, out);
         }
     }
 
@@ -470,28 +569,29 @@ impl Sim {
 
     /// A resting body becomes ground (design chapter 6.6).
     pub(crate) fn land(&mut self, id: BodyId, out: &mut StepOut) {
-        if self.held() == Some(id) || matches!(self.goal.heart, HeartState::Awake { body } if body == id) {
+        if self.held() == Some(id)
+            || self.is_awake_heart(id)
+            || self.machines.keeps(id)
+            || self.strider.as_ref().is_some_and(|s| s.1 == id)
+        {
             return;
         }
         let Some(mut plan) = self.bodies.stamp(id, &self.world) else { return };
-        let heart = match self.goal.heart {
-            HeartState::Falling { body, .. } if body == id => self.heart_place(),
-            _ => None,
-        };
+        let hearts: Vec<(usize, Vec3)> = (0..self.hearts.len())
+            .filter(|&i| matches!(self.hearts[i].state, HeartState::Falling { body, .. } if body == id))
+            .filter_map(|i| Some((i, self.heart_at(i)?)))
+            .collect();
         let mut e = Edits::new();
-        if let Some(middle) = heart {
-            // A turned Heart would lose its shape. It is written as a clean cube instead.
+        // A turned Heart would lose its shape. It is written as a clean cube instead.
+        if !hearts.is_empty() {
             plan.retain(|c| c.new != Mat::HEART);
-            let up = -self.world.down_at(voxel_at(middle)).step();
-            let mut at = ((middle / VOXEL_M).round().as_ivec3() - 1)
-                .clamp(IVec3::ZERO, self.world.size_voxels() - 2);
-            while heart_voxels(at).any(|v| self.world.get(v) == Mat::BEDROCK) {
-                at += up;
-            }
+        }
+        for &(i, middle) in &hearts {
+            let at = self.room_for_heart(middle);
             for v in heart_voxels(at) {
                 e.set(&mut self.world, v, Mat::HEART);
             }
-            self.goal.heart = HeartState::Asleep { at };
+            self.hearts[i].state = HeartState::Asleep { at };
         }
         e.apply(&mut self.world, &plan);
         let mats = &self.packs.mats;
@@ -506,13 +606,17 @@ impl Sim {
         for v in burning {
             tp_cells::ignite(&mut self.cells, &self.world, mats, v);
         }
-        if self.bodies.mass(id) <= MAX_CARRY && heart.is_none() {
+        if self.bodies.mass(id) <= MAX_CARRY && hearts.is_empty() {
             self.pieces.landed.add(&e.changes);
         }
         let center = self.bodies.center(id);
         let count = self.bodies.piece(id).map_or(0, |p| p.grid.solid_count());
+        self.mods_piece(id, true);
+        if !self.machines.is_empty() {
+            self.machines.landed(id, &self.world, &self.bodies);
+        }
         self.remove_body(id, out);
-        if let Some((_, mat, _)) = Sim::describe(e.changes.iter().map(|c| (c.at, c.new))) {
+        if let Some((_, mat, _)) = self.describe(e.changes.iter().map(|c| (c.at, c.new))) {
             out.small(Event::Landed { at: center, mat, voxels: count });
         }
         let wet: Vec<IVec3> =
@@ -522,11 +626,32 @@ impl Sim {
         }
     }
 
+    /// Lowest corner of the cube of voxels nearest to a landed Heart: inside of the world, with
+    /// true addresses, and not in the bedrock.
+    fn room_for_heart(&self, middle: Vec3) -> IVec3 {
+        let info = self.world.info();
+        let near = (info.address(middle)).round().as_ivec3() - 1;
+        let (lo, hi) = (IVec3::ZERO, info.size_voxels - 2);
+        let mut at = if info.is_planet() {
+            let mut v = near.with_y(near.y.clamp(4, hi.y));
+            // Beside a seam the cube moves onto the face that holds its first voxel.
+            if !info.fits(v, v + 2) {
+                v = near + IVec3::new(-(near.x & 1), 0, -(near.z & 1));
+            }
+            v
+        } else {
+            near.clamp(lo, hi)
+        };
+        while at.y < hi.y && heart_voxels(at).any(|v| self.world.get(v) == Mat::BEDROCK) {
+            at += IVec3::Y;
+        }
+        at
+    }
+
     /// Fresh water keeps its amount: what a landed piece pushed away comes out above it.
     fn lift_water(&mut self, from: IVec3, voxels: u32) {
-        let up = -self.world.down_at(from).step();
         let place = (1..LIFT_WATER)
-            .map(|k| from + up * k)
+            .map(|k| from + IVec3::Y * k)
             .find(|&v| !self.packs.mats.is_solid(self.world.get(v)));
         if let Some(at) = place {
             let mut e = Edits::new();
@@ -537,8 +662,8 @@ impl Sim {
 
     /// A body left the world.
     pub(crate) fn lose_body(&mut self, id: BodyId, out: &mut StepOut) {
-        if self.is_heart_body(id) {
-            self.lose_heart(out);
+        while let Some(i) = self.heart_of_body(id) {
+            self.lose_heart(i, out);
         }
         self.remove_body(id, out);
     }
@@ -546,22 +671,26 @@ impl Sim {
     // ---- the Heart as a body ----
 
     /// Takes the sleeping Heart out of its falling piece as an awake body of its own.
-    pub(crate) fn wake_heart(&mut self, out: &mut StepOut) {
-        let HeartState::Falling { body, at } = self.goal.heart else { return };
+    pub(crate) fn wake_heart(&mut self, i: usize, out: &mut StepOut) {
+        let HeartState::Falling { body, at } = self.hearts[i].state else { return };
         let (pos, rot) = self.bodies.pose(body);
         let (vel, spin) = self.bodies.velocity(body);
-        let place = pos + rot * heart_middle(at);
+        let info = self.bodies.piece(body).map_or(*self.world.info(), |p| *p.grid.info());
+        // The upright way of the Heart inside of a bent piece.
+        let own_up = info.frame(at).y.normalize_or(Vec3::Y);
+        let place = pos + rot * heart_middle(&info, at);
         let vel = vel + spin.cross(place - self.bodies.center(body));
         let alone = self.bodies.piece(body).is_some_and(|p| p.grid.solid_count() <= 8);
         let id = if alone {
             Some(body)
         } else {
-            self.goal.heart = HeartState::None;
+            self.hearts[i].state = HeartState::None;
             let holes: Vec<Change> =
                 heart_voxels(at).map(|at| Change { at, old: Mat::HEART, new: Mat::AIR }).collect();
             self.damage_body(body, &holes, out);
             self.make_room(out);
-            let corner = pos + rot * voxel_corner(at);
+            let rot = rot * glam::Quat::from_rotation_arc(Vec3::Y, own_up);
+            let corner = place - rot * Vec3::splat(VOXEL_M);
             let mats = &self.packs.mats;
             let id = self.bodies.add_at(mats, heart_piece(IVec3::ZERO), corner, rot, vel, spin);
             out.added.extend(id);
@@ -570,40 +699,42 @@ impl Sim {
         match id {
             Some(body) => {
                 self.bodies.set_keep(body, true);
-                self.goal.heart = HeartState::Awake { body };
+                self.hearts[i].state = HeartState::Awake { body };
                 out.events.push(Event::HeartAwake { at: place });
             }
-            None => self.lose_heart(out),
+            None => self.lose_heart(i, out),
         }
     }
 
     /// A new awake Heart at the beach of the Hearth.
-    pub(crate) fn heart_at_beach(&mut self, out: &mut StepOut) {
-        let place = self.beach_corner();
+    pub(crate) fn heart_at_beach(&mut self, i: usize, out: &mut StepOut) {
+        let (place, rot) = self.beach_corner();
         self.make_room(out);
         let id = self.bodies.add_at(
             &self.packs.mats,
             heart_piece(IVec3::ZERO),
             place,
-            glam::Quat::IDENTITY,
+            rot,
             Vec3::ZERO,
             Vec3::ZERO,
         );
         if let Some(body) = id {
             self.bodies.set_keep(body, true);
             out.added.push(body);
-            self.goal.heart = HeartState::Awake { body };
+            self.hearts[i].state = HeartState::Awake { body };
         }
     }
 
-    /// Where the corner of a washed up Heart is put: on the sand, not in what was built there.
-    pub(crate) fn beach_corner(&self) -> Vec3 {
-        let up = self.down(self.marks.beach).up();
+    /// Where the corner of a washed up Heart is put, and its turn: on the sand, not in what was
+    /// built there.
+    pub(crate) fn beach_corner(&self) -> (Vec3, glam::Quat) {
+        let info = self.world.info();
+        let up = info.up_at(self.marks.beach);
         let inland = self.marks.hearth - self.marks.beach;
         let inland = (inland - up * inland.dot(up)).normalize_or_zero();
         let mut middle = self.marks.beach + inland * WASH_UP + up * 0.4;
         let blocked = |p: Vec3| {
-            let corner = voxel_at(p - VOXEL_M);
+            let corner = info.address(p).round().as_ivec3() - 1;
             heart_voxels(corner).any(|v| self.packs.mats.is_solid(self.world.get(v)))
         };
         for _ in 0..200 {
@@ -612,6 +743,6 @@ impl Sim {
             }
             middle += up * VOXEL_M;
         }
-        middle - VOXEL_M
+        self.heart_pose(middle)
     }
 }

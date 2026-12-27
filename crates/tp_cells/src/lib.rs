@@ -8,6 +8,9 @@
 //!   also those of `step`. Without that, falling sand stops in the air.
 //!
 //! The sea level comes from `w.info().sea_level`. Down comes from `w.down_at(voxel)`.
+//!
+//! On the planet a place beside a face has two names. Reading understands both; everything that
+//! is remembered here (awake voxels, surfaces, flames) and every edit has the true address.
 
 mod bucket;
 mod fire;

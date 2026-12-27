@@ -56,6 +56,11 @@ impl Sim {
                 e.set(&mut self.world, c.at, c.old);
             }
         }
+        if !self.trade(&e.changes) {
+            e.undo(&mut self.world, &mut Edits::new());
+            self.undo.done.push_back(s);
+            return out.say("You no longer have what is needed to put it back.");
+        }
         self.log.all(&e);
         if s.fell {
             out.say("Undone. What fell stays where it is.");
@@ -70,6 +75,11 @@ impl Sim {
             if self.world.get(c.at) == c.old {
                 e.set(&mut self.world, c.at, c.new);
             }
+        }
+        if !self.trade(&e.changes) {
+            e.undo(&mut self.world, &mut Edits::new());
+            self.undo.undone.push(s);
+            return out.say("You do not have enough for that.");
         }
         self.log.all(&e);
         self.undo.done.push_back(Step { at: self.steps, fell: false, ..s });

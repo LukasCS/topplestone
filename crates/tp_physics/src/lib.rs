@@ -8,20 +8,23 @@
 //! 3. [`Bodies::step`] with all world edits since the last step.
 //! 4. [`Bodies::push_walker`] for each walker, then [`move_box`].
 
+mod bent;
 mod body;
 mod ground;
+mod joints;
 mod stamp;
 #[cfg(test)]
 mod tests;
 mod walk;
 
-use body::{Body, surface_points};
+use body::{Body, measure};
 use glam::{IVec3, Mat3, Quat, Vec3};
 use ground::{Ground, shape_for};
 use rapier3d::prelude::*;
 use std::collections::BTreeMap;
 use tp_core::{
-    BodyId, Caps, Change, Down, Edits, Hit, MatTable, Piece, VOXEL_M, VoxelGrid, Walker, down_at,
+    BodyId, Caps, Change, Edits, Hit, JointId, MatTable, Piece, VOXEL_M, VoxelGrid, Walker, WorldInfo,
+    WorldShape,
 };
 
 pub use walk::move_box;
@@ -81,11 +84,13 @@ pub struct PhysOut {
     /// once, under the lower number. Contacts with walkers other than the player are left out.
     pub hits: Vec<BodyHit>,
     /// Bodies that came to rest by the rule of chapter 6.6 and may be stamped.
-    /// Held bodies and bodies with `set_keep` are never listed. A body that is not stamped
+    /// Held bodies, bodies with a joint and bodies with `set_keep` are never listed. A body that is not stamped
     /// is listed again after a second.
     pub rested: Vec<BodyId>,
     /// Bodies that left the world (more than 8 m outside). The simulation removes them.
     pub lost: Vec<BodyId>,
+    /// Joints that ended since the last step because one of their bodies was removed.
+    pub ended: Vec<JointId>,
 }
 
 /// What a collider belongs to, packed into rapier's user data.
@@ -118,6 +123,7 @@ struct WalkerCopy {
     rb: RigidBodyHandle,
     collider: ColliderHandle,
     half: Vec3,
+    turn: Quat,
     mass: f32,
     vel: Vec3,
 }
@@ -131,9 +137,11 @@ pub struct Bodies {
     p: PhysicsWorld,
     ground: Ground,
     walkers: Vec<WalkerCopy>,
+    joints: joints::Joints,
     /// Solid or grain, per material number. Taken from the table in every call that gets one.
     solid: [bool; 256],
-    down: Down,
+    /// The world of the last step.
+    world: WorldInfo,
 }
 
 impl std::fmt::Debug for Bodies {
@@ -158,8 +166,13 @@ impl Bodies {
             p,
             ground: Ground::default(),
             walkers: Vec::new(),
+            joints: joints::Joints::default(),
             solid: std::array::from_fn(|i| i != 0),
-            down: Down::NegY,
+            world: WorldInfo {
+                shape: WorldShape::Flat,
+                size_voxels: IVec3::ZERO,
+                sea_level: i32::MIN,
+            },
         }
     }
 
@@ -184,7 +197,7 @@ impl Bodies {
     /// `None` = the list is full; ask `has_room` first, because the piece is then lost.
     /// Also `None` for a piece without voxels.
     pub fn add(&mut self, t: &MatTable, p: Piece, vel: Vec3, spin: Vec3) -> Option<BodyId> {
-        let pos = tp_core::voxel_corner(p.origin);
+        let pos = p.home_point();
         self.add_at(t, p, pos, Quat::IDENTITY, vel, spin)
     }
 
@@ -205,7 +218,7 @@ impl Bodies {
         let id = BodyId(self.next);
         self.next += 1;
         let pose = Pose::from_parts(pos, rot.normalize());
-        let facts = body::facts(t, &p.grid);
+        let (facts, points) = measure(t, &p.grid);
         let mut rb = RigidBodyBuilder::dynamic()
             .pose(pose)
             .additional_mass_properties(facts.mass_properties())
@@ -223,7 +236,6 @@ impl Bodies {
             .user_data(Who::Body(id).pack());
         let (rb, collider) = self.p.insert(rb, c);
         self.p.bodies[rb].recompute_mass_properties_from_colliders(&self.p.colliders);
-        let points = surface_points(&p.grid);
         self.all.insert(id, Body::new(p, rb, collider, facts, points));
         self.set_velocity(id, vel, spin);
         Some(id)
@@ -233,8 +245,9 @@ impl Bodies {
         self.all.len() < self.caps.bodies
     }
 
-    /// Takes a body out and gives its piece back. Bodies that lay on it wake up.
+    /// Takes a body out and gives its piece back. Bodies that lay on it wake up. Its joints end.
     pub fn remove(&mut self, id: BodyId) -> Option<Piece> {
+        self.end_joints(id);
         let b = self.all.remove(&id)?;
         self.wake_touching(b.collider);
         self.p.remove_body(b.rb);
@@ -260,14 +273,19 @@ impl Bodies {
         out.hits.clear();
         out.rested.clear();
         out.lost.clear();
+        out.ended.clear();
+        out.ended.append(&mut self.joints.ended);
         self.steps += 1;
         self.solid = solid_list(t);
-        let middle = w.size_voxels().as_vec3() * (VOXEL_M * 0.5);
-        self.down = down_at(w.info(), middle);
-        self.p.gravity = self.down.dir() * BODY_GRAVITY;
+        self.world = *w.info();
+        // rapier sweeps every part of a fast body against every part of the ground near it. For a
+        // tower that falls on the planet that took up to 20 ms. `Body::stop_at_world` does it here.
+        self.p.integration_parameters.max_ccd_substeps = !self.world.is_planet() as usize;
+        // On the planet each body gets its own pull in `before_step`.
+        self.p.gravity = if self.world.is_planet() { Vec3::ZERO } else { Vec3::NEG_Y * BODY_GRAVITY };
         self.ground.prepare(&mut self.p, w, groups(GROUND, FREE | HELD));
         self.ground.edit(&mut self.p, w, &self.solid, e);
-        self.wake_near(e);
+        self.wake_near(w, e);
         self.before_step(w, t);
         self.p.step();
         self.read_contacts(out);
@@ -281,7 +299,7 @@ impl Bodies {
     }
 
     /// Wakes the bodies near changes of solid voxels. Moving water wakes nobody.
-    fn wake_near(&mut self, e: &Edits) {
+    fn wake_near(&mut self, w: &VoxelGrid, e: &Edits) {
         if e.changes.is_empty() || self.all.is_empty() {
             return;
         }
@@ -297,10 +315,18 @@ impl Bodies {
         if boxes.is_empty() {
             return;
         }
+        // The same boxes in metres. A box lies inside of one brick, so its corners are enough.
+        let around = |&(a, z): &(IVec3, IVec3)| {
+            if !w.info().is_planet() {
+                return (a.as_vec3() * VOXEL_M, z.as_vec3() * VOXEL_M);
+            }
+            let c = w.info().box_corners(a, z);
+            c.iter().fold((c[0], c[0]), |b, &c| (b.0.min(c), b.1.max(c)))
+        };
+        let boxes: Vec<(Vec3, Vec3)> = boxes.values().map(around).collect();
         for b in self.all.values_mut() {
             let (lo, hi) = b.bounds(self.p.bodies[b.rb].position());
-            let hit = boxes.values().any(|(a, z)| {
-                let (a, z) = (a.as_vec3() * VOXEL_M, z.as_vec3() * VOXEL_M);
+            let hit = boxes.iter().any(|&(a, z)| {
                 (a - WAKE_DISTANCE).cmple(hi).all() && (z + WAKE_DISTANCE).cmpge(lo).all()
             });
             if hit {
@@ -320,6 +346,7 @@ impl Bodies {
                 b.shy -= 1;
                 if b.shy == 0
                     && !b.held
+                    && !b.led
                     && let Some(c) = self.p.colliders.get_mut(b.collider)
                 {
                     c.set_collision_groups(groups(FREE, GROUND | FREE | HELD | WALKER));
@@ -340,15 +367,16 @@ impl Bodies {
                     rb.set_linvel(vel, false);
                     rb.set_angvel(spin, false);
                 }
-                // The planet will have other directions in other places.
-                let down = down_at(w.info(), rb.center_of_mass());
-                if down != b.down {
-                    b.down = down;
-                    let more = (down.dir() - self.down.dir()) * (BODY_GRAVITY * b.facts.mass);
-                    rb.reset_forces(true);
-                    rb.add_force(more, true);
+                if self.world.is_planet() {
+                    let at = rb.center_of_mass();
+                    b.up = self.world.up_at(at);
+                    rb.reset_forces(false);
+                    if !b.held && !b.led {
+                        let pull = self.world.gravity_at(at, BODY_GRAVITY);
+                        rb.add_force(pull * b.facts.mass, false);
+                    }
                 }
-                b.surroundings(rb, w, t, down.up());
+                b.surroundings(rb, w, t);
                 vel = rb.linvel();
                 spin = rb.angvel();
             }
@@ -431,15 +459,18 @@ impl Bodies {
         for (id, b) in &mut self.all {
             let rb = &self.p.bodies[b.rb];
             let at = rb.center_of_mass();
-            let up = b.down.up();
-            // Something thrown high above the world comes back. That is not lost.
-            let over = up * (at - at.clamp(Vec3::ZERO, size)).dot(up).max(0.0);
-            let outside = (at - over).clamp(Vec3::ZERO, size) - (at - over);
-            if outside.length() > LOST_DISTANCE || !at.is_finite() {
+            // Something thrown high above the world comes back. That is not lost. From a
+            // planet nothing gets lost, not even through a hole to its middle.
+            let under = at.with_y(at.y.min(size.y));
+            let lost = !self.world.is_planet()
+                && under.distance(under.clamp(Vec3::ZERO, size)) > LOST_DISTANCE;
+            if lost || !at.is_finite() {
                 out.lost.push(*id);
                 continue;
             }
-            if b.rest(rb.linvel().length(), rb.angvel().length()) {
+            if b.rest(rb.linvel().length(), rb.angvel().length())
+                && self.joints.of(*id).next().is_none()
+            {
                 out.rested.push(*id);
             }
         }
@@ -528,17 +559,16 @@ impl Bodies {
         }
         let Some(b) = self.all.get_mut(&id) else { return false };
         let touching = b.collider;
-        let facts = body::facts(t, &grid);
+        let (facts, points) = measure(t, &grid);
         let moved = facts.com - b.facts.com;
-        b.points = surface_points(&grid);
-        b.facts = facts;
+        (b.facts, b.points) = (facts, points);
         b.piece.burning.retain(|&v| !grid.get(v).is_air());
-        b.piece.grid = grid;
+        let old = std::mem::replace(&mut b.piece.grid, grid);
         b.marked = 0;
         b.restart_rest();
         let (rb, props) = (b.rb, b.facts.mass_properties());
         if let Some(c) = self.p.colliders.get_mut(b.collider) {
-            c.set_shape(shape_for(&b.piece.grid));
+            ground::change_shape(c, &old, &b.piece.grid);
         }
         let rb = &mut self.p.bodies[rb];
         // The same motion, seen from the new centre of mass.
@@ -595,9 +625,32 @@ impl Bodies {
         rb.set_angvel(spin, true);
     }
 
-    /// Ends holding. The body keeps its speed plus `extra` (a throw).
+    /// Moves a body that walks by itself: a stone on legs. Call it before every step, with the
+    /// speed of its centre and its spin. It has no weight of its own and does not touch the
+    /// ground, because whoever leads it knows where the ground is. Other bodies and walkers
+    /// feel it, and it never rests. [`Bodies::release`] ends it, then it stands or falls.
+    pub fn lead(&mut self, id: BodyId, vel: Vec3, spin: Vec3) {
+        let Some(b) = self.all.get_mut(&id) else { return };
+        if !b.led {
+            b.led = true;
+            if let Some(c) = self.p.colliders.get_mut(b.collider) {
+                c.set_collision_groups(groups(FREE, FREE | HELD | WALKER));
+            }
+            self.p.bodies[b.rb].set_gravity_scale(0.0, true);
+        }
+        self.set_velocity(id, vel, spin);
+    }
+
+    /// Ends holding and leading. The body keeps its speed plus `extra` (a throw).
     pub fn release(&mut self, id: BodyId, extra: Vec3) {
         let Some(b) = self.all.get_mut(&id) else { return };
+        if b.led {
+            b.led = false;
+            if let Some(c) = self.p.colliders.get_mut(b.collider) {
+                c.set_collision_groups(groups(FREE, GROUND | FREE | HELD | WALKER));
+            }
+            self.p.bodies[b.rb].set_gravity_scale(1.0, true);
+        }
         if b.held {
             b.held = false;
             // It still ignores walkers for a moment and does not hit the one who threw it.
@@ -625,13 +678,15 @@ impl Bodies {
             radius: b.facts.radius,
             afloat: b.afloat,
         };
-        stamp::plan(&pose, w, &self.solid, b.down.step())
+        stamp::plan(&pose, w, &self.solid)
     }
 
     /// World voxel that a voxel of the body lies in now. For fire that goes on after landing.
     pub fn world_voxel(&self, id: BodyId, v: IVec3) -> IVec3 {
         let (pos, rot) = self.pose(id);
-        tp_core::voxel_at(pos + rot * tp_core::voxel_center(v))
+        let grid = self.all.get(&id).map(|b| b.piece.grid.info());
+        let at = grid.map_or(tp_core::voxel_center(v), |g| g.center(v));
+        self.world.voxel_at(pos + rot * at)
     }
 
     /// First body on a ray. `Hit::voxel` and `Hit::normal` are in the body's own grid,
@@ -672,7 +727,8 @@ impl Bodies {
             }
         }
         for (n, b) in all.iter().enumerate() {
-            let half = walk::half_box(b, b.down) - 0.005;
+            let (turn, half) = walk::copy_box(b);
+            let half = half - 0.005;
             if self.walkers.get(n).is_some_and(|c| c.half != half) {
                 let new = self.walker_copy(n, half);
                 let old = std::mem::replace(&mut self.walkers[n], new);
@@ -686,10 +742,12 @@ impl Bodies {
             }
             let c = &mut self.walkers[n];
             c.vel = b.vel;
+            c.turn = turn;
             let rb = &mut self.p.bodies[c.rb];
-            let place = Pose::from_translation(b.center());
+            let place = Pose::from_parts(b.center(), turn);
             // A walker who stands still lets the bodies around him sleep.
-            let moved = (rb.translation() - place.translation).length() > 0.002;
+            let moved = (rb.translation() - place.translation).length() > 0.002
+                || rb.position().rotation.dot(turn).abs() < 0.9999;
             if moved || b.vel.length() > 0.05 {
                 rb.set_position(place, true);
                 rb.set_linvel(b.vel, true);
@@ -712,7 +770,7 @@ impl Bodies {
             .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS)
             .user_data(Who::Walker(n).pack());
         let (rb, collider) = self.p.insert(rb, c);
-        WalkerCopy { rb, collider, half, mass, vel: Vec3::ZERO }
+        WalkerCopy { rb, collider, half, turn: Quat::IDENTITY, mass, vel: Vec3::ZERO }
     }
 
     /// Moves a walker out of the bodies that he touches: he can stand on a body, rides on it,
@@ -722,7 +780,7 @@ impl Bodies {
     pub fn push_walker(&self, n: usize, w: &VoxelGrid, t: &MatTable, b: &mut Walker) -> bool {
         const SLOP: f32 = 0.005;
         let Some(copy) = self.walkers.get(n) else { return false };
-        let up = b.down.up();
+        let up = b.up;
         let mut pushes: Vec<(Vec3, f32)> = Vec::new();
         let mut ride: Option<(f32, Vec3)> = None;
         let mut climb: f32 = 0.0;
@@ -742,7 +800,7 @@ impl Bodies {
                     let sub = if first { m.subshape_pos1() } else { m.subshape_pos2() };
                     let local = sub.map_or(local, |s| s * local);
                     // Where the contact was before the step moved everything.
-                    let at = b.center() + local;
+                    let at = b.center() + copy.turn * local;
                     let steep = normal.dot(up);
                     if steep > 0.6 {
                         // A floor lifts straight up, so nobody slides off a slope.
@@ -785,9 +843,7 @@ impl Bodies {
             b.vel += up * (rise.max(0.0) - rise);
         }
         // A body never pushes a walker into the ground; it then goes through him.
-        let mut pos = b.pos;
-        walk::slide(w, t, b, &mut pos, shift.clamp_length_max(0.6));
-        b.pos = pos;
+        walk::shove(w, t, b, shift.clamp_length_max(0.6));
         for &(normal, depth) in &pushes {
             let into = b.vel.dot(normal);
             if depth > 0.0 && into < 0.0 && normal != up {

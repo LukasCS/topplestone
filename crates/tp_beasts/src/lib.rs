@@ -14,10 +14,13 @@
 
 mod ground;
 mod pose;
+mod strider;
+
+pub use strider::{STRIDE_SECONDS, Strider};
 
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use tp_core::{Crush, MatTable, MoveFn, VoxelGrid, Walker, hash01, voxel_at};
+use tp_core::{Crush, MatTable, MoveFn, VoxelGrid, Walker, hash01, sides_of};
 use tp_data::CreatureDef;
 
 /// Time a charge is announced (pawing the ground) before it runs.
@@ -109,11 +112,10 @@ impl Beast {
     pub fn new(def: &CreatureDef, number: u32, feet: Vec3) -> Beast {
         let walker = Walker { width: def.width, height: def.height, ..Walker::player(feet) };
         // Every creature looks another way at the start.
-        let up = walker.down.up();
-        let [a, b] = walker.down.sides();
+        let up = walker.up;
+        let [a, b] = sides_of(up);
         let angle = hash01(number as u64, 0, IVec3::ZERO, 7) * std::f32::consts::TAU;
-        let facing = level(a.as_vec3() * angle.sin() + b.as_vec3() * angle.cos(), up)
-            .normalize_or(a.as_vec3());
+        let facing = level(a * angle.sin() + b * angle.cos(), up).normalize_or(a);
         Beast {
             key: def.key.clone(),
             number,
@@ -144,10 +146,9 @@ impl Beast {
         seed: u64,
     ) -> Deed {
         let before = self.mood;
-        self.walker.down = w.down_at(voxel_at(self.walker.pos));
-        let up = self.walker.down.up();
-        self.facing = level(self.facing, up)
-            .normalize_or(self.walker.down.sides()[0].as_vec3());
+        self.walker.up = w.info().up_at(self.walker.pos);
+        let up = self.walker.up;
+        self.facing = level(self.facing, up).normalize_or(sides_of(up)[0]);
         self.time += DT;
         self.calm = (self.calm - DT).max(0.0);
         let mut deed = Deed::default();
@@ -197,7 +198,13 @@ impl Beast {
         self.soaked = if self.walker.wet > 0.3 { self.soaked + DT } else { 0.0 };
         let size = w.size_voxels().as_vec3() * tp_core::VOXEL_M;
         let p = self.walker.pos;
-        let outside = p.cmplt(Vec3::splat(-LOST_M)).any() || p.cmpgt(size + LOST_M).any();
+        // On the planet it can only get lost upward, or through a hole into the hollow middle.
+        let info = w.info();
+        let outside = if info.is_planet() {
+            info.outside(p) > LOST_M || info.height(p) < -LOST_M * 0.5
+        } else {
+            p.cmplt(Vec3::splat(-LOST_M)).any() || p.cmpgt(size + LOST_M).any()
+        };
         if outside || self.soaked > SWIM_SECONDS {
             self.walker.pos = self.home;
             self.walker.vel = Vec3::ZERO;
@@ -213,7 +220,7 @@ impl Beast {
             return;
         }
         let feet = self.walker.pos;
-        let up = self.walker.down.up();
+        let up = self.walker.up;
         if let Some(from) = s.hurt_from {
             let toward = if level(from - feet, up).length_squared() > 1e-4 {
                 from
@@ -235,7 +242,7 @@ impl Beast {
     }
 
     fn sees_wool(&self, player: Vec3) -> bool {
-        let up = self.walker.down.up();
+        let up = self.walker.up;
         let d = player - self.walker.pos;
         level(d, up).length() <= RED_WOOL_RADIUS && d.dot(up).abs() <= 4.0
     }
@@ -249,7 +256,7 @@ impl Beast {
         move_box: MoveFn,
         mut toward: Vec3,
     ) -> Option<Crush> {
-        let up = self.walker.down.up();
+        let up = self.walker.up;
         let running = self.time - WINDUP_SECONDS;
         if running <= DT {
             // Wind-up: it paws the ground and follows the wool with its head.
@@ -302,7 +309,7 @@ impl Beast {
     ) {
         if self.walker.wet > 0.3 {
             // Swim home. No look ahead: in the sea every way looks unsafe.
-            let up = self.walker.down.up();
+            let up = self.walker.up;
             let way = level(self.home - self.walker.pos, up).normalize_or(self.facing);
             self.turn(way, 2.5);
             self.walk(w, t, move_box, self.facing * def.walk_speed);
@@ -318,7 +325,7 @@ impl Beast {
             }
             return;
         }
-        let up = self.walker.down.up();
+        let up = self.walker.up;
         let way = level(self.spot - self.walker.pos, up);
         // Arrived, or walking for too long at something it cannot reach.
         if way.length() < 0.3 || self.time > 12.0 {
@@ -363,7 +370,7 @@ impl Beast {
 
     /// Turns toward a level direction, at most `rate` radians per second.
     fn turn(&mut self, dir: Vec3, rate: f32) {
-        let up = self.walker.down.up();
+        let up = self.walker.up;
         let angle = self.facing.cross(dir).dot(up).atan2(self.facing.dot(dir));
         let angle = angle.clamp(-rate * DT, rate * DT);
         let turned = glam::Quat::from_axis_angle(up, angle) * self.facing;
@@ -374,7 +381,7 @@ impl Beast {
         let before = self.walker.pos;
         move_box(w, t, &mut self.walker, wish, DT);
         if self.walker.on_ground {
-            let up = self.walker.down.up();
+            let up = self.walker.up;
             self.walked += level(self.walker.pos - before, up).length();
             // The number only drives the legs. Keep it small so that it stays exact.
             self.walked %= 1000.0;
@@ -440,7 +447,7 @@ impl Beast {
         if !matches!(self.mood, Mood::Charge { .. }) || self.time <= WINDUP_SECONDS {
             return false;
         }
-        let up = self.walker.down.up();
+        let up = self.walker.up;
         let d = other.center() - self.walker.center();
         level(d, up).length() <= (self.walker.width + other.width) * 0.5 + 0.1
             && d.dot(up).abs() <= (self.walker.height + other.height) * 0.5

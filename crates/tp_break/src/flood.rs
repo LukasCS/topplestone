@@ -1,5 +1,6 @@
-use crate::bits::{DIRS, at_or_above, cross, dir_of, fill_resting};
+use crate::bits::{at_or_above, cross, dir_of, fill_resting};
 use crate::leafmap::LeafMap;
+use crate::near::Near;
 use crate::reader::Reader;
 use glam::IVec3;
 use tp_core::Down;
@@ -87,8 +88,8 @@ impl Flood {
     }
 
     /// Voxels of this leaf or next to it changed while the search waits.
-    pub fn look_again(&mut self, leaf: IVec3) {
-        for n in std::iter::once(leaf).chain(DIRS.map(|d| leaf + d)) {
+    pub fn look_again(&mut self, near: Near, leaf: IVec3) {
+        for n in std::iter::once(leaf).chain((0..6).map(|d| near.next(leaf, d).0)) {
             if self.seen.get(n) != 0 {
                 self.push(Item { leaf: n, touched: 0, rested_on: 0, again: true });
             }
@@ -137,10 +138,14 @@ impl Flood {
                 return End::Stopped;
             }
             let fresh = if item.again { v } else { v & !old };
-            for (d, step) in DIRS.into_iter().enumerate() {
+            for d in 0..6 {
                 let touched = cross(fresh & s, d);
                 let rested_on = if d == down { cross(fresh, d) } else { 0 };
-                let next = leaf + step;
+                if touched | rested_on == 0 {
+                    continue;
+                }
+                let (next, turn) = r.near.next(leaf, d);
+                let touched = turn.mask(touched);
                 if (touched | rested_on) & !self.seen.get(next) != 0 {
                     self.push(Item { leaf: next, touched, rested_on, again: false });
                 }

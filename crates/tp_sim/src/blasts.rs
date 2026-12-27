@@ -3,7 +3,7 @@
 use crate::edits::olds;
 use crate::{Event, HeartState, LiveItem, STEP, Sim, StepOut};
 use glam::{Quat, Vec3};
-use tp_core::{Blast, BodyId, Cause, Edits, VOXEL_M, hash01, voxel_at};
+use tp_core::{Blast, BodyId, Cause, Edits, VOXEL_M, hash01};
 
 /// Jars that can exist at the same time.
 pub const MAX_ITEMS: usize = 64;
@@ -21,14 +21,21 @@ const PUSH_SPEED: f32 = 13.0;
 
 impl Sim {
     pub(crate) fn use_item(&mut self, key: &str, at: Option<Vec3>, out: &mut StepOut) {
-        let Some(def) = self.packs.item(key) else {
+        let Some(fuse) = self.packs.item(key).map(|d| d.fuse) else {
             return out.say(&format!("There is no item named {key}."));
         };
         if self.items.len() >= MAX_ITEMS {
             return out.say("There are enough jars around.");
         }
-        let fuse_left = def.fuse.max(0.0);
-        let up = self.player.down.up();
+        if at.is_some_and(|p| !p.is_finite() || p.distance(self.player.eye()) > crate::REACH_M) {
+            self.in_reach(at.unwrap_or(Vec3::INFINITY), out);
+            return;
+        }
+        if !self.takes_item(key) {
+            return out.say("You have none left. Make some at the crafting table.");
+        }
+        let fuse_left = fuse.max(0.0);
+        let up = self.player.up;
         let (pos, vel, spin) = match at {
             Some(p) if !p.is_finite() || !self.in_reach(p, out) => return,
             Some(p) => (p + up * (JAR_RADIUS + 0.01), Vec3::ZERO, Vec3::ZERO),
@@ -58,18 +65,18 @@ impl Sim {
     /// Jars fly, bounce and roll. A small ball against voxels and pieces.
     pub(crate) fn move_items(&mut self) {
         let t = &self.packs.mats;
-        let size = self.world.size_voxels().as_vec3() * VOXEL_M;
+        let info = *self.world.info();
         for j in &mut self.items {
-            let up = tp_core::down_at(self.world.info(), j.pos).up();
+            let up = info.up_at(j.pos);
             j.fuse_left -= STEP;
-            if t.is_solid(self.world.get(voxel_at(j.pos))) {
+            if t.is_solid(self.world.get(info.voxel_at(j.pos))) {
                 // Buried by an edit or a landing: come up.
                 j.pos += up * VOXEL_M;
                 j.vel = Vec3::ZERO;
                 continue;
             }
-            j.vel -= up * (JAR_GRAVITY * STEP);
-            if t.is_liquid(self.world.get(voxel_at(j.pos))) {
+            j.vel += info.gravity_at(j.pos, JAR_GRAVITY) * STEP;
+            if t.is_liquid(self.world.get(info.voxel_at(j.pos))) {
                 j.vel *= 0.94;
                 j.spin *= 0.94;
             }
@@ -84,9 +91,11 @@ impl Sim {
                 let near = world.map_or(far, |h| h.distance);
                 let hit = match self.bodies.raycast(t, j.pos, way, near) {
                     Some((id, h)) => {
-                        Some((h.distance, self.bodies.pose(id).1 * h.normal.as_vec3()))
+                        let own = self.bodies.piece(id).map(|p| *p.grid.info());
+                        let out = own.map_or(h.normal.as_vec3(), |i| crate::way_of(&i, h.voxel, h.normal));
+                        Some((h.distance, self.bodies.pose(id).1 * out))
                     }
-                    None => world.map(|h| (h.distance, h.normal.as_vec3())),
+                    None => world.map(|h| (h.distance, crate::way_of(&info, h.voxel, h.normal))),
                 };
                 let Some((distance, normal)) = hit else {
                     j.pos += way;
@@ -108,8 +117,8 @@ impl Sim {
                 j.rot = (turn * j.rot).normalize();
             }
         }
-        let inside = |p: Vec3| p.cmpge(Vec3::splat(-8.0)).all() && p.cmple(size + 60.0).all();
-        self.items.retain(|j| inside(j.pos));
+        let low = |p: Vec3| !info.is_planet() && p.y < -8.0;
+        self.items.retain(|j| info.outside(j.pos) < 60.0 && !low(j.pos));
     }
 
     /// Jars whose time is over go off, oldest first.
@@ -117,6 +126,7 @@ impl Sim {
         for _ in 0..BLASTS_PER_TICK {
             let Some(i) = self.items.iter().position(|j| j.fuse_left <= 0.0) else { return };
             let j = self.items.remove(i);
+            self.mods.item_used(&j);
             // The pack with this item may be gone since it was thrown.
             if let Some(effect) = self.packs.item(&j.item).map(|d| d.effect.clone()) {
                 self.blast(&Blast { at: j.pos, effect }, out);
@@ -140,10 +150,11 @@ impl Sim {
             tp_cells::ignite_ball(&mut self.cells, &self.world, mats, b.at, radius);
         }
         let broken = olds(&e.changes).filter(|c| mats.is_solid(c.1) && self.world.get(c.0).is_air());
-        if let Some((at, mat, voxels)) = Sim::describe(broken) {
+        if let Some((at, mat, voxels)) = self.describe(broken) {
             out.small(Event::Broke { at, mat, voxels });
             self.goal.toppled += voxels as u64;
         }
+        self.collect(tp_adventure::adventure::How::Blast, &e.changes, b.at);
         self.log.all(&e);
 
         // Pieces in the air or on the ground.
@@ -179,15 +190,20 @@ impl Sim {
                 j.fuse_left = j.fuse_left.min(CHAIN_SECONDS);
             }
             if d < radius * 2.0 && b.effect.power > 0.0 {
-                let away = (j.pos - b.at).normalize_or(self.player.down.up());
-                j.vel += (away + self.player.down.up() * 0.4) * (8.0 * (1.0 - d / (radius * 2.0)));
+                let away = (j.pos - b.at).normalize_or(self.player.up);
+                j.vel += (away + self.player.up * 0.4) * (8.0 * (1.0 - d / (radius * 2.0)));
             }
         }
-        if let HeartState::Asleep { at } = self.goal.heart {
-            let at = crate::hands::heart_middle(at);
+        for h in &self.hearts {
+            let HeartState::Asleep { at } = h.state else { continue };
+            let at = crate::hands::heart_middle(self.world.info(), at);
             if at.distance(b.at) < radius + 0.5 {
                 out.events.push(Event::HeartHit { at });
             }
+        }
+        if b.effect.power > 0.0 {
+            self.blast_reaches(b.at, radius, b.effect.power);
+            self.machines_blast(b.at, radius, out);
         }
     }
 
@@ -202,7 +218,7 @@ impl Sim {
         if strength <= 0.0 || alone || self.held() == Some(id) {
             return;
         }
-        let up = self.down(at).up();
+        let up = self.world.info().up_at(at);
         let mass = self.bodies.mass(id).max(1.0);
         let speed = (PUSH * power * strength / mass).min(PUSH_SPEED);
         let way = ((center - at).normalize_or(up) + up * 0.35).normalize_or(up);
@@ -216,7 +232,7 @@ impl Sim {
             let speed = (power * 0.1).min(PUSH_SPEED) * strength;
             (strength > 0.0).then(|| ((center - at).normalize_or(up) + up * 0.4) * speed)
         };
-        let up = self.player.down.up();
+        let up = self.player.up;
         if let Some(v) = push(self.player.center(), up) {
             if v.length() > 2.5 {
                 self.bonk(v, out);
@@ -225,7 +241,7 @@ impl Sim {
             }
         }
         for b in &mut self.beasts {
-            if let Some(v) = push(b.walker.center(), b.walker.down.up())
+            if let Some(v) = push(b.walker.center(), b.walker.up)
                 && !matches!(b.mood, tp_beasts::Mood::Held)
             {
                 b.walker.vel += v;

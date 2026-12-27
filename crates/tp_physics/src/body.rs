@@ -2,9 +2,13 @@
 
 use crate::ground::Ground;
 use crate::{BODY_GRAVITY, STEP, WATER_DENSITY, turned_half};
-use glam::{IVec3, Mat3, Vec3};
+use crate::bent::Rows;
+use glam::{DMat3, DVec3, IVec3, Mat3, Vec3};
 use rapier3d::prelude::*;
-use tp_core::{Down, MatTable, Piece, VOXEL_M, VOXEL_M3, VoxelGrid, voxel_at, voxel_center};
+use std::collections::BTreeMap;
+use tp_core::{
+    BRICK_V, Brick, Down, MatTable, Piece, VOXEL_M, VOXEL_M3, VoxelGrid, WorldInfo, WorldShape, voxel_center,
+};
 
 /// At most this many surface points are followed when a fast body flies toward the ground.
 const MAX_POINTS: usize = 768;
@@ -39,77 +43,169 @@ pub(crate) struct Facts {
     volume: f32,
 }
 
-pub(crate) fn facts(t: &MatTable, g: &VoxelGrid) -> Facts {
-    let masses: Vec<f32> =
-        (0..=255).map(|i| t.voxel_mass(tp_core::Mat(i)).max(0.05)).collect();
-    // f64, because thousands of small numbers are added.
-    let (mut mass, mut sum) = (0.0f64, glam::DVec3::ZERO);
-    let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
-    let every = (g.solid_count() as usize).div_ceil(SAMPLE_POINTS).max(1);
-    let mut sample = Vec::new();
-    let mut bricks: Vec<(IVec3, IVec3, IVec3)> = Vec::new();
-    for (n, (v, m)) in g.filled().enumerate() {
-        let kg = masses[m.0 as usize] as f64;
-        mass += kg;
-        sum += voxel_center(v).as_dvec3() * kg;
-        lo = lo.min(v);
-        hi = hi.max(v + 1);
-        if n % every == every / 2 {
-            sample.push(voxel_center(v));
-        }
-        match bricks.last_mut() {
-            Some(b) if b.0 == v >> 3 => (b.1, b.2) = (b.1.min(v), b.2.max(v + 1)),
-            _ => bricks.push((v >> 3, v, v + 1)),
-        }
-    }
-    let com = sum / mass.max(1e-9);
-    let mut inertia = glam::DMat3::ZERO;
-    let mut far = 0.0f64;
-    let edge = VOXEL_M as f64;
-    for (v, m) in g.filled() {
-        let kg = masses[m.0 as usize] as f64;
-        let d = voxel_center(v).as_dvec3() - com;
-        far = far.max(d.length_squared());
-        let own = d.length_squared() + edge * edge / 6.0;
-        inertia += glam::DMat3::from_diagonal(glam::DVec3::splat(own * kg));
-        let outer = glam::DMat3::from_cols(d * d.x, d * d.y, d * d.z);
-        inertia -= outer * kg;
-    }
-    Facts {
-        mass: mass as f32,
-        com: com.as_vec3(),
-        inertia: inertia.as_mat3(),
-        radius: far.sqrt() as f32 + VOXEL_M * 0.87,
-        lo: lo.as_vec3() * VOXEL_M,
-        hi: hi.as_vec3() * VOXEL_M,
-        bricks: bricks
-            .iter()
-            .map(|(_, a, b)| {
-                ((*a + *b).as_vec3() * (VOXEL_M * 0.5), (*b - *a).as_vec3() * (VOXEL_M * 0.5))
-            })
-            .collect(),
-        sample,
-        volume: g.solid_count() as f32 * VOXEL_M3,
-    }
-}
-
 impl Facts {
     pub fn mass_properties(&self) -> MassProperties {
         MassProperties::with_inertia_matrix(self.com, self.mass, self.inertia)
     }
 }
 
-/// Centres of voxels on the outside, evenly thinned out if there are many.
-pub(crate) fn surface_points(g: &VoxelGrid) -> Vec<Vec3> {
-    const SIDES: [IVec3; 6] =
-        [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
-    let all: Vec<Vec3> = g
-        .filled()
-        .filter(|&(v, _)| SIDES.iter().any(|&s| g.get(v + s).is_air()))
-        .map(|(v, _)| voxel_center(v))
-        .collect();
-    let every = all.len().div_ceil(MAX_POINTS).max(1);
-    all.into_iter().step_by(every).collect()
+/// Middles of the voxels of one brick column of a piece of the planet: the lowest one, and the
+/// way up to the next layer. Upright lines are straight, so this is exact, and much quicker
+/// than asking for every voxel.
+type Column = [(Vec3, Vec3); 64];
+
+fn column(info: &WorldInfo, corner: IVec3) -> Box<Column> {
+    const FAR: i32 = 16;
+    Box::new(std::array::from_fn(|n| {
+        let v = IVec3::new(corner.x + (n as i32 & 7), 0, corner.z + (n as i32 >> 3));
+        let low = info.center(v);
+        (low, (info.center(v.with_y(FAR)) - low) / FAR as f32)
+    }))
+}
+
+/// Fill bits of a brick: 8 bits along x for each row, rows in the order z, y.
+pub(crate) fn rows_of(b: &Brick) -> Rows {
+    let masks = b.masks();
+    std::array::from_fn(|n| {
+        let (z, y) = (n & 7, n >> 3);
+        let leaf = 2 * (z >> 2) + 4 * (y >> 2);
+        let at = 16 * (y & 3) + 4 * (z & 3);
+        let half = |x: usize| (masks[leaf + x] >> at & 15) as u8;
+        half(0) | half(1) << 4
+    })
+}
+
+/// Everything that is needed to know about a grid, and the middles of voxels on its outside,
+/// evenly thinned out if there are many.
+///
+/// A voxel weighs the same at every place of the planet, although its size differs a little, as
+/// in the rules for cutting and balance: else a wall would get lighter by moving it.
+pub(crate) fn measure(t: &MatTable, g: &VoxelGrid) -> (Facts, Vec<Vec3>) {
+    let masses: Vec<f32> = (0..=255).map(|i| t.voxel_mass(tp_core::Mat(i)).max(0.05)).collect();
+    let info = g.info();
+    let home = match info.shape {
+        WorldShape::Patch(p) => Some(p.corner),
+        _ => None,
+    };
+    let count = g.solid_count() as usize;
+    let every = count.div_ceil(SAMPLE_POINTS).max(1);
+    let mut all: Vec<Vec3> = Vec::with_capacity(count);
+    let mut outside: Vec<Vec3> = Vec::new();
+    // f64, because thousands of small numbers are added.
+    let (mut mass, mut sum) = (0.0f64, DVec3::ZERO);
+    let (mut square, mut mixed) = (DVec3::ZERO, DVec3::ZERO);
+    // Tight boxes around the voxels of each brick. On the planet the bricks of the home, so
+    // that no box reaches over a seam.
+    let mut boxes: Vec<(IVec3, IVec3)> = Vec::new();
+    let mut at_home: BTreeMap<[i32; 3], (IVec3, IVec3)> = BTreeMap::new();
+    let mut columns: BTreeMap<(i32, i32), Box<Column>> = BTreeMap::new();
+
+    for index in 0..g.brick_count() {
+        let brick = g.brick(index);
+        if brick.is_empty() {
+            continue;
+        }
+        let place = g.brick_pos(index);
+        let corner = place * BRICK_V;
+        let bent: Option<&Column> = home.map(|_| {
+            &**columns.entry((place.x, place.z)).or_insert_with(|| column(info, corner))
+        });
+        let rows = rows_of(brick);
+        let beside = Down::ALL.map(|d| rows_of(g.brick_at(place + d.step())));
+        let [nx, px, ny, py, nz, pz] = &beside;
+        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+        for n in 0..64usize {
+            let row = rows[n];
+            if row == 0 {
+                continue;
+            }
+            let (z, y) = (n & 7, n >> 3);
+            let closed = (row << 1 | nx[n] >> 7)
+                & (row >> 1 | px[n] << 7)
+                & if y > 0 { rows[n - 8] } else { ny[n + 56] }
+                & if y < 7 { rows[n + 8] } else { py[n - 56] }
+                & if z > 0 { rows[n - 1] } else { nz[n + 7] }
+                & if z < 7 { rows[n + 1] } else { pz[n - 7] };
+            let first = corner + IVec3::new(0, y as i32, z as i32);
+            let mut left = row;
+            while left != 0 {
+                let x = left.trailing_zeros() as usize;
+                left &= left - 1;
+                let v = first + IVec3::new(x as i32, 0, 0);
+                let at = match bent {
+                    Some(c) => {
+                        let (low, up) = c[x + 8 * z];
+                        low + up * v.y as f32
+                    }
+                    None => voxel_center(v),
+                };
+                let kg = masses[brick.get(v).0 as usize] as f64;
+                let p = at.as_dvec3();
+                mass += kg;
+                sum += p * kg;
+                square += p * p * kg;
+                mixed += DVec3::new(p.y * p.z, p.z * p.x, p.x * p.y) * kg;
+                all.push(at);
+                if closed >> x & 1 == 0 {
+                    outside.push(at);
+                }
+            }
+            let (a, b) = (row.trailing_zeros() as i32, 8 - row.leading_zeros() as i32);
+            let (a, b) = (first + IVec3::new(a, 0, 0), first + IVec3::new(b, 1, 1));
+            if let Some(home) = home {
+                // The corner of a piece is at a whole block, so a row can lie in two bricks.
+                let cut = ((a.x + home.x) | 7) + 1 - home.x;
+                for (a, b) in [(a, b.with_x(b.x.min(cut))), (a.with_x(cut), b)] {
+                    if a.x < b.x {
+                        let key: IVec3 = (a + home) >> 3;
+                        let h = at_home.entry(key.to_array()).or_insert((a, b));
+                        *h = (h.0.min(a), h.1.max(b));
+                    }
+                }
+            } else {
+                (lo, hi) = (lo.min(a), hi.max(b));
+            }
+        }
+        if home.is_none() {
+            boxes.push((lo, hi));
+        }
+    }
+    let com = sum / mass.max(1e-9);
+    let far = all.iter().map(|p| (p.as_dvec3() - com).length_squared()).fold(0.0, f64::max);
+    // The same sums seen from the centre of mass, and the turning weight of each small cube.
+    let square = square - com * com * mass + mass * (VOXEL_M * VOXEL_M) as f64 / 12.0;
+    let mixed = mixed - DVec3::new(com.y * com.z, com.z * com.x, com.x * com.y) * mass;
+    let inertia = DMat3::from_cols(
+        DVec3::new(square.y + square.z, -mixed.z, -mixed.y),
+        DVec3::new(-mixed.z, square.z + square.x, -mixed.x),
+        DVec3::new(-mixed.y, -mixed.x, square.x + square.y),
+    );
+    // Lowest and highest corner in metres. A round roof rises a little over its corners.
+    let round = |(a, b): (IVec3, IVec3)| {
+        let c = info.box_corners(a, b);
+        let (lo, hi) = c.iter().fold((c[0], c[0]), |b, &c| (b.0.min(c), b.1.max(c)));
+        (lo - 0.02, hi + 0.02)
+    };
+    let metres: Vec<(Vec3, Vec3)> = if home.is_some() {
+        at_home.into_values().map(round).collect()
+    } else {
+        boxes.into_iter().map(|(a, b)| (a.as_vec3() * VOXEL_M, b.as_vec3() * VOXEL_M)).collect()
+    };
+    let around = |b: (Vec3, Vec3), c: &(Vec3, Vec3)| (b.0.min(c.0), b.1.max(c.1));
+    let (lo, hi) = metres.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), around);
+    let step = outside.len().div_ceil(MAX_POINTS).max(1);
+    let facts = Facts {
+        mass: mass as f32,
+        com: com.as_vec3(),
+        inertia: inertia.as_mat3(),
+        radius: far.sqrt() as f32 + VOXEL_M * 0.87,
+        lo,
+        hi,
+        bricks: metres.iter().map(|&(a, b)| ((a + b) * 0.5, (b - a) * 0.5)).collect(),
+        sample: all.into_iter().skip(every / 2).step_by(every).collect(),
+        volume: count as f32 * VOXEL_M3,
+    };
+    (facts, outside.into_iter().step_by(step).collect())
 }
 
 pub(crate) struct Body {
@@ -118,13 +214,16 @@ pub(crate) struct Body {
     pub collider: ColliderHandle,
     pub facts: Facts,
     pub points: Vec<Vec3>,
-    pub down: Down,
+    /// Away from the ground.
+    pub up: Vec3,
     /// Speed and spin before the last step.
     pub before: (Vec3, Vec3),
     /// Pose before the last step.
     pub from: Pose,
     pub keep: bool,
     pub held: bool,
+    /// Its speed comes from outside in every step ([`crate::Bodies::lead`]).
+    pub led: bool,
     /// Steps for which it still ignores walkers after it was let go.
     pub shy: u32,
     /// It pressed on the ground in the last step in which it was awake.
@@ -158,11 +257,12 @@ impl Body {
             collider,
             facts,
             points,
-            down: Down::NegY,
+            up: Vec3::Y,
             before: (Vec3::ZERO, Vec3::ZERO),
             from: Pose::IDENTITY,
             keep: false,
             held: false,
+            led: false,
             shy: 0,
             grounded: false,
             afloat: false,
@@ -189,7 +289,7 @@ impl Body {
 
     /// Counts quiet steps. True once when the body has come to rest, and then once a second.
     pub fn rest(&mut self, speed: f32, spin: f32) -> bool {
-        if self.held {
+        if self.held || self.led {
             (self.age, self.quiet, self.next_old) = (0, 0, OLD_STEPS);
             return false;
         }
@@ -219,12 +319,13 @@ impl Body {
 
     /// Lift and drag of water and sea. Stops a body that was buried by an edit: contacts
     /// know only the surface of the ground, so it would sink through the world.
-    pub fn surroundings(&mut self, rb: &mut RigidBody, w: &VoxelGrid, t: &MatTable, up: Vec3) {
+    pub fn surroundings(&mut self, rb: &mut RigidBody, w: &VoxelGrid, t: &MatTable) {
+        let (up, info) = (self.up, w.info());
         let pose = *rb.position();
         let (mut n, mut sum, mut inside) = (0, Vec3::ZERO, 0);
         for &p in &self.facts.sample {
             let at = pose * p;
-            let m = w.get(voxel_at(at));
+            let m = w.get(info.voxel_at(at));
             if t.is_liquid(m) {
                 n += 1;
                 sum += at;
@@ -232,14 +333,14 @@ impl Body {
             inside += t.is_solid(m) as usize;
         }
         self.afloat = false;
-        self.buried = !self.held && inside * 5 > self.facts.sample.len() * 3;
+        self.buried = !self.held && !self.led && inside * 5 > self.facts.sample.len() * 3;
         if self.buried {
             rb.set_linvel(Vec3::ZERO, false);
             rb.set_angvel(Vec3::ZERO, false);
             rb.sleep();
             return;
         }
-        if n == 0 || self.held {
+        if n == 0 || self.held || self.led {
             return;
         }
         let part = n as f32 / self.facts.sample.len() as f32;
@@ -311,8 +412,21 @@ impl Body {
             return;
         }
         (self.marked, self.marked_pose) = (step, *pose);
+        // On the planet, where this search costs more, what lies ahead can wait for a few steps: it
+        // is asked for a third of a second early.
+        let look = (step + salt).is_multiple_of(4);
         for &(mid, half) in &self.facts.bricks {
             let mid = *pose * mid;
+            if w.info().is_planet() {
+                let (r, v) = (half.length() + NOW, vel + spin.cross(mid - com));
+                ground.bent.need(w, mid + v * STEP, r + v.length() * STEP, step, true);
+                let later = (v * 0.35).clamp_length_max(4.0);
+                if look && later.length() > 0.5 {
+                    ground.bent.need(w, mid + later * 0.5, r, step, false);
+                    ground.bent.need(w, mid + later, r, step, false);
+                }
+                continue;
+            }
             let half = turned_half(pose.rotation, half) + NOW;
             let v = vel + spin.cross(mid - com);
             let next = v * (STEP * 2.0);

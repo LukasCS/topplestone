@@ -3,8 +3,8 @@
 
 use glam::{IVec3, Quat, Vec3};
 use std::time::Instant;
-use tp_core::testkit::{block, flat_64, mat, materials, tower};
-use tp_core::{Caps, Cause, Edits, Mat, MatTable, Piece, VoxelGrid, hash01, voxel_at, voxel_center};
+use tp_core::testkit::{block, flat_64, mat, materials, planet, tower};
+use tp_core::{Caps, Cause, Edits, Mat, MatTable, Piece, PlanetShape, VoxelGrid, hash01};
 use tp_physics::{Bodies, PhysOut};
 
 fn piece(grid: VoxelGrid) -> Piece {
@@ -73,9 +73,10 @@ fn run(name: &str, w: &VoxelGrid, t: &MatTable, make: &dyn Fn() -> Bodies, secon
     let (mut inside, mut voxels) = (0, 0);
     for id in b.ids() {
         let (pos, rot) = b.pose(id);
-        for (v, _) in b.piece(id).unwrap().grid.filled() {
+        let grid = &b.piece(id).unwrap().grid;
+        for (v, _) in grid.filled() {
             voxels += 1;
-            inside += t.is_solid(w.get(voxel_at(pos + rot * voxel_center(v)))) as u32;
+            inside += t.is_solid(w.get(w.info().voxel_at(pos + rot * grid.info().center(v)))) as u32;
         }
     }
     println!(
@@ -131,5 +132,84 @@ fn main() {
         let start = Instant::now();
         let plan = id.and_then(|id| b.stamp(id, w)).map_or(0, |p| p.len());
         println!("landing plan of {plan} voxels in {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
+        askew(id, b, w);
     }
+    round(&t);
+}
+
+/// The same scenes on the planet, with bent pieces that were cut out of it.
+fn round(t: &MatTable) {
+    let (shape, stone) = (PlanetShape::SMALL, mat(t, "stone"));
+    let mut w = planet(t, shape, 5);
+    // Above the start, in the middle of face 2, where up is Y.
+    let ground = shape.natural_sea() + 8;
+    let place = |x: i32, y: i32, z: i32| shape.atlas(2, IVec3::new(320 + x, ground + y, 320 + z));
+    let mut cut = |grid: &VoxelGrid, at: IVec3| {
+        let all: Vec<IVec3> = grid.filled().map(|(v, _)| at + v).collect();
+        let mut leaves = std::collections::BTreeMap::<[i32; 3], u64>::new();
+        for &v in &all {
+            w.set(v, stone);
+            let (l, p): (IVec3, IVec3) = (v >> 2, v & 3);
+            *leaves.entry(l.to_array()).or_default() |= 1 << tp_core::leaf_bit(p.x, p.y, p.z);
+        }
+        let list: Vec<_> = leaves.into_iter().map(|(l, m)| (IVec3::from_array(l), m)).collect();
+        let (grid, origin) = w.copy_out(&list);
+        all.iter().for_each(|&v| {
+            w.set(v, Mat::AIR);
+        });
+        Piece { grid, origin, burning: Vec::new(), cause: Cause::Cut }
+    };
+    let kinds = kinds(stone);
+    for n in [64, 24] {
+        let pieces: Vec<Piece> = (0..n)
+            .map(|i| cut(&kinds[i % kinds.len()], place((i % 3) as i32 * 26, 12 + (i / 9) as i32 * 26, (i / 3 % 3) as i32 * 26)))
+            .collect();
+        let world = &w_of(t, shape);
+        let make = || {
+            let mut b = Bodies::new(Caps::DESKTOP);
+            for p in &pieces {
+                b.add(t, p.clone(), Vec3::ZERO, Vec3::new(1.0, 0.3, 0.5));
+            }
+            b
+        };
+        run(&format!("{n} bodies of 500 voxels, planet"), world, t, &make, 10);
+    }
+    let mut g = VoxelGrid::for_voxels(IVec3::new(20, 96, 20));
+    tower(&mut g, IVec3::ZERO, 20, 96, 4, stone);
+    let p = cut(&g, place(0, 0, 0));
+    let world = &w_of(t, shape);
+    let make = || {
+        let mut b = Bodies::new(Caps::DESKTOP);
+        b.add(t, p.clone(), Vec3::X * 2.0, Vec3::new(0.0, 0.0, -0.4));
+        b
+    };
+    let start = Instant::now();
+    make();
+    println!("tower of 24,576 voxels made in {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
+    let b = run("one falling tower, planet", world, t, &make, 8);
+    let id = b.ids().next();
+    let start = Instant::now();
+    let plan = id.and_then(|id| b.stamp(id, world)).map_or(0, |p| p.len());
+    println!("landing plan of {plan} voxels in {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
+    askew(id, b, world);
+}
+
+/// The same tower, turned a little, so that nothing fits on the voxels of the ground.
+fn askew(id: Option<tp_core::BodyId>, mut b: Bodies, w: &VoxelGrid) {
+    let Some(id) = id else { return };
+    let (pos, rot) = b.pose(id);
+    let (middle, turn) = (b.center(id), Quat::from_axis_angle(Vec3::new(0.1, 1.0, 0.2).normalize(), 0.5));
+    b.set_pose(id, middle + turn * (pos - middle), turn * rot);
+    let mut best = f64::INFINITY;
+    let mut plan = 0;
+    for _ in 0..5 {
+        let start = Instant::now();
+        plan = b.stamp(id, w).map_or(0, |p| p.len());
+        best = best.min(start.elapsed().as_secs_f64() * 1e3);
+    }
+    println!("askew: landing plan of {plan} voxels in {best:.2} ms");
+}
+
+fn w_of(t: &MatTable, shape: PlanetShape) -> VoxelGrid {
+    planet(t, shape, 5)
 }

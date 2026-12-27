@@ -79,7 +79,7 @@ pub fn creature_spots(
     grass: Mat,
     keep: &mut Keep,
 ) -> Vec<(Vec2, i32)> {
-    let (plan, frame, seed) = (land.plan, land.frame, land.seed);
+    let frame = land.frame;
     let flat = |p: Vec2| -> Option<i32> {
         let at = frame.column(cell_of(p));
         let top = heights.get(at).top;
@@ -87,6 +87,12 @@ pub fn creature_spots(
         let free = (0..5).all(|y| w.get(IVec3::new(at.x, top + y, at.y)).is_air());
         (on_grass && free && spread(heights, at, 3) <= 3).then_some(top)
     };
+    places(land, flat, keep)
+}
+
+/// Chooses the places. `flat` says how high the ground is if a creature can stand there.
+pub fn places(land: &Land<'_>, flat: impl Fn(Vec2) -> Option<i32>, keep: &mut Keep) -> Vec<(Vec2, i32)> {
+    let (plan, seed) = (land.plan, land.seed);
     let mut spots: Vec<(Vec2, i32)> = Vec::new();
     let gap = (plan.radius * 0.22).min(16.0);
     let toward_hearth = (plan.hearth - plan.stone).normalize_or(Vec2::NEG_X);
@@ -131,7 +137,10 @@ pub fn scatter(
 ) {
     let (plan, frame, seed): (&Plan, Frame, u64) = (land.plan, land.frame, land.seed);
     // What may only stand high up chooses first.
-    let mut defs: Vec<&ScatterDef> = packs.scatter.iter().collect();
+    // The climates belong to the round planet. Without them the island is the same as before
+    // that pack existed, so old saves fit.
+    let island = |d: &&ScatterDef| !d.prefab.starts_with("climates:");
+    let mut defs: Vec<&ScatterDef> = packs.scatter.iter().filter(island).collect();
     defs.sort_by(|a, b| b.min_height.total_cmp(&a.min_height));
 
     let mut placed: Vec<Vec2> = Vec::new();

@@ -1,8 +1,10 @@
 //! Ready-made materials and small worlds, so that each crate can be tested alone.
 //! The game itself takes its materials from `packs/`, not from here.
 
-use crate::{Burn, Mat, MatDef, MatKind, MatTable, VoxelGrid};
-use glam::{IVec3, UVec3};
+use crate::{
+    BRICK_V, Brick, Burn, CHUNK_V, Mat, MatDef, MatKind, MatTable, PlanetShape, VoxelGrid, hash01,
+};
+use glam::{DVec3, IVec3, UVec3};
 
 /// All materials of design chapter 8 with their start values.
 pub fn materials() -> MatTable {
@@ -111,4 +113,107 @@ pub fn block(size: IVec3, m: Mat) -> VoxelGrid {
     let mut g = VoxelGrid::for_voxels(size);
     g.fill_box(IVec3::ZERO, size, m);
     g
+}
+
+// ---- a simple round planet ----
+
+/// Smooth noise from -1 to 1. The same on every computer.
+fn noise(seed: u64, p: DVec3) -> f64 {
+    let i = p.floor();
+    let q = p - i;
+    let u = q * q * (3.0 - 2.0 * q);
+    let at = |x, y, z| hash01(seed, 0, i.as_ivec3() + IVec3::new(x, y, z), 77) as f64;
+    let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let row = |y, z| mix(at(0, y, z), at(1, y, z), u.x);
+    let layer = |z| mix(row(0, z), row(1, z), u.y);
+    mix(layer(0), layer(1), u.z) * 2.0 - 1.0
+}
+
+fn cloud(seed: u64, p: DVec3) -> f64 {
+    noise(seed, p) * 0.55 + noise(seed + 1, p * 2.1) * 0.3 + noise(seed + 2, p * 4.3) * 0.15
+}
+
+/// Height of the ground of [`planet`] in voxels above the sea, for a direction of length 1.
+pub fn planet_height(shape: &PlanetShape, seed: u64, up: DVec3) -> f64 {
+    let sky = (shape.layers - shape.natural_sea()) as f64;
+    let wide = shape.face as f64 / 160.0;
+    let land = cloud(seed, up * (1.4 + wide * 0.1) + 9.0);
+    let hills = cloud(seed + 10, up * wide * 2.0 + 5.0).max(0.0);
+    ((land + 0.06) * sky * 0.45 + hills * hills * sky * (land + 0.3).max(0.0))
+        .clamp(-sky * 0.35, sky * 0.7)
+}
+
+/// A bare round planet with hills and a sea: grass, dirt, sand, stone. For tests and for
+/// drawing, until and besides the real one of `tp_worldgen`. It has no bedrock.
+/// The start is the middle of face 2, where up is +Y, a flat place at 8 voxels above the sea.
+pub fn planet(t: &MatTable, shape: PlanetShape, seed: u64) -> VoxelGrid {
+    let mut g = VoxelGrid::planet(shape);
+    let sea = shape.natural_sea();
+    g.set_sea_level(sea);
+    let [grass, dirt, sand, stone, dark] =
+        ["grass", "dirt", "sand", "stone", "dark_stone"].map(|n| mat(t, n).0);
+    let flat = 60.0 / shape.face as f64;
+    const N: usize = CHUNK_V as usize;
+    for area in g.info().areas() {
+        let corner = IVec3::new(area.x, 0, area.z) * CHUNK_V;
+        let mut tops = [0i32; N * N];
+        for (i, top) in tops.iter_mut().enumerate() {
+            let v = corner + IVec3::new((i % N) as i32, 0, (i / N) as i32);
+            let up = shape.point_of(v, v.as_dvec3() + 0.5).normalize();
+            let near = (1.0 - DVec3::Y.distance(up) / flat).clamp(0.0, 0.5) * 2.0;
+            let h = planet_height(&shape, seed, up);
+            *top = sea + (h + (8.0 - h) * near).round() as i32;
+        }
+        let (low, high) = tops.iter().fold((i32::MAX, sea), |b, &t| (b.0.min(t), b.1.max(t)));
+        for cy in 0..shape.layers / CHUNK_V {
+            let y0 = cy * CHUNK_V;
+            if y0 >= high {
+                break;
+            }
+            let bricks: Vec<Brick> = (0..64)
+                .map(|n| {
+                    let b = IVec3::new(n & 3, n >> 4, n >> 2 & 3) * BRICK_V;
+                    let y = y0 + b.y;
+                    let deep = |y: i32| if y < low - 60 { dark } else { stone };
+                    if y + BRICK_V <= low - 4 && deep(y) == deep(y + 7) {
+                        return Brick::Uniform(Mat(deep(y)));
+                    }
+                    if y >= high {
+                        return Brick::EMPTY;
+                    }
+                    let mats = std::array::from_fn(|i| {
+                        let i = i as i32;
+                        let top = tops[((b.x + (i & 7)) + (b.z + (i >> 3 & 7)) * CHUNK_V) as usize];
+                        let y = y + (i >> 6);
+                        match top - y {
+                            ..=0 if y < sea => Mat::SEA.0,
+                            ..=0 => 0,
+                            1..=4 if top <= sea + 2 => sand,
+                            1 => grass,
+                            2..=4 => dirt,
+                            _ => deep(y),
+                        }
+                    });
+                    Brick::from_mats(&mats)
+                })
+                .collect();
+            let bricks: Box<[Brick; 64]> = match bricks.into_boxed_slice().try_into() {
+                Ok(b) => b,
+                Err(_) => unreachable!("a chunk has 64 bricks"),
+            };
+            g.set_chunk(IVec3::new(area.x, cy, area.z), bricks);
+        }
+    }
+    g
+}
+
+/// The voxel on top of the ground, straight above or below a place in metres: the first free
+/// one above the highest solid voxel. Sea does not count as ground.
+pub fn ground_at(g: &VoxelGrid, t: &MatTable, p: glam::Vec3) -> IVec3 {
+    let mut v = g.info().voxel_at(p);
+    v.y = g.size_voxels().y - 1;
+    while v.y > 0 && !t.is_solid(g.get(v - IVec3::Y)) {
+        v.y -= 1;
+    }
+    v
 }

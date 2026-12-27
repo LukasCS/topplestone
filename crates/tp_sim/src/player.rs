@@ -4,6 +4,9 @@ use crate::{Event, STEP, Sim, StepOut};
 use glam::Vec3;
 use tp_core::VOXEL_M;
 
+/// The lungs of the Lagoon Heart: times faster in water.
+const SWIM_POWER: f32 = 1.7;
+
 const WALK: f32 = 4.5;
 const RUN: f32 = 7.0;
 const FLY: f32 = 9.0;
@@ -30,7 +33,13 @@ impl Sim {
         self.legs.dir = if dir.is_finite() { dir.clamp_length_max(1.0) } else { Vec3::ZERO };
         self.legs.run = run;
         self.player.jump |= jump;
-        self.player.flying = fly;
+        // Adventurers have no wings.
+        self.player.flying = fly && self.life.is_free();
+    }
+
+    /// He wants to walk or runs, for hunger.
+    pub(crate) fn works_hard(&self) -> bool {
+        self.legs.run && self.legs.dir.length_squared() > 0.01
     }
 
     pub(crate) fn move_player(&mut self, out: &mut StepOut) {
@@ -48,12 +57,23 @@ impl Sim {
             wish = Vec3::ZERO;
             self.player.jump = false;
         }
-        wish *= self.load();
+        wish *= self.load() * self.life.speed();
+        if self.player.wet > 0.4 && self.has_power(crate::Power::SeaLung) {
+            wish *= SWIM_POWER;
+        }
+        // Pulled along a rope he hangs in the air and goes where the rope goes.
+        let pulled = self.pull_of_rope();
+        if let Some(way) = pulled {
+            (self.player.flying, wish) = (true, way);
+        }
 
         let (w, t) = (&self.world, &self.packs.mats);
         self.bodies.push_walker(0, w, t, &mut self.player);
-        let falling = self.player.vel.dot(self.player.down.dir());
+        let falling = -self.player.vel.dot(self.player.up);
         tp_physics::move_box(w, t, &mut self.player, wish, STEP);
+        if pulled.is_some() {
+            self.player.flying = false;
+        }
         let wet = self.player.wet > 0.15;
         if wet && !self.legs.was_wet && falling > 1.5 {
             out.small(Event::Splash { at: self.player.pos });
@@ -65,8 +85,19 @@ impl Sim {
 
     /// Nobody gets lost outside the world.
     fn stay_near(&mut self, out: &mut StepOut) {
+        let info = *self.world.info();
+        if info.is_planet() {
+            // One can fall right through the hollow planet, but not fly away into space.
+            let (p, up) = (self.player.pos, self.player.up);
+            let far = info.outside(p) - ABOVE_M;
+            if far > 0.0 {
+                self.player.pos = p - up * far;
+                self.player.vel -= up * self.player.vel.dot(up).max(0.0);
+            }
+            return;
+        }
         let size = self.world.size_voxels().as_vec3() * VOXEL_M;
-        let up = self.player.down.up();
+        let up = self.player.up;
         let p = self.player.pos;
         let above = up * ABOVE_M;
         let (lo, hi) = (-OUTSIDE_M + above.min(Vec3::ZERO), size + OUTSIDE_M + above.max(Vec3::ZERO));

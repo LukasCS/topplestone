@@ -1,0 +1,13 @@
+# The bean does nothing by itself: no power, no fire. The script hears that it was thrown and
+# lets a beanstalk grow.
+
+[[item]]
+key = "bean"
+name = "Magic bean"
+kind = "thrown"
+fuse = 1.0
+
+[item.effect]
+shape = "ball"
+radius = 0.5
+power = 0

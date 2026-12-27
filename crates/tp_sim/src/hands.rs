@@ -3,7 +3,7 @@
 use crate::{HeartState, STEP, Sim, StepOut, Target};
 use glam::{Quat, Vec3};
 use std::collections::HashMap;
-use tp_core::{VOXEL_M, voxel_center};
+use tp_core::WorldInfo;
 
 /// The heaviest thing that can be carried, in kilograms.
 pub const MAX_CARRY: f32 = 500.0;
@@ -26,7 +26,7 @@ pub(crate) enum Held {
 
 impl Sim {
     pub(crate) fn is_sleeping_heart(&self, id: tp_core::BodyId) -> bool {
-        matches!(self.goal.heart, HeartState::Falling { body, .. } if body == id)
+        self.hearts.iter().any(|h| matches!(h.state, HeartState::Falling { body, .. } if body == id))
     }
 
     pub(crate) fn grab(&mut self, out: &mut StepOut) {
@@ -45,6 +45,7 @@ impl Sim {
                 }
             }
             Target::Body(id, _) => self.take(id, out),
+            Target::Critter(_) => out.say("It does not want to be carried."),
             Target::World(at) => {
                 if self.world.get(at) == tp_core::Mat::HEART {
                     return out.say("The Heart sleeps. It wakes when it falls 8 metres.");
@@ -112,7 +113,7 @@ impl Sim {
                 let mass = self.beasts.iter().find(|b| b.number == number);
                 let mass = mass.and_then(|b| self.packs.creature(&b.key)).map_or(200.0, |d| d.mass);
                 // It helps by kicking, so it flies a little better than a stone.
-                let up = self.player.down.up();
+                let up = self.player.up;
                 self.free_beast(number, self.look * (speed(mass) * 1.6) + up * 2.0);
             }
         }
@@ -144,7 +145,7 @@ impl Sim {
                 self.bodies.hold(id, place, rot);
             }
             Some(Held::Beast { number, away }) => {
-                let up = self.player.down.up();
+                let up = self.player.up;
                 // Not through walls.
                 let free = self.world.raycast(&self.packs.mats, eye, self.look, away + 0.8);
                 let away = free.map_or(away, |h| (h.distance - 0.8).clamp(0.3, away));
@@ -175,7 +176,7 @@ impl Sim {
         let burning = tp_cells::take_fire(&mut self.cells, piece.voxels());
         let mut e = tp_core::Edits::new();
         let mut p = tp_break::take_out(&mut self.world, piece, &mut e);
-        p.burning = burning.into_iter().map(|v| v - p.origin).collect();
+        p.burning = burning.into_iter().filter_map(|v| crate::pieces::to_local(&p, v)).collect();
         self.log.all(&e);
         let id = self.bodies.add(&self.packs.mats, p, Vec3::ZERO, Vec3::ZERO)?;
         out.added.push(id);
@@ -216,7 +217,8 @@ impl Landed {
     }
 }
 
-/// Middle of the 2 x 2 x 2 voxels of a Heart whose lowest corner is `at`.
-pub(crate) fn heart_middle(at: glam::IVec3) -> Vec3 {
-    voxel_center(at) + VOXEL_M * 0.5
+/// Middle of the 2 x 2 x 2 voxels of a Heart whose lowest corner is `at`, in the metres of its
+/// grid.
+pub(crate) fn heart_middle(info: &WorldInfo, at: glam::IVec3) -> Vec3 {
+    info.point(at.as_dvec3() + 1.0)
 }

@@ -1,0 +1,7 @@
+# The adventure: collecting, crafting, health, night and new creatures.
+# Files of this kind end in .adv and are written in TOML. README.md explains them.
+id = "adventure"
+name = "Adventure"
+version = "0.1.0"
+game = "0.1"
+needs = ["core"]

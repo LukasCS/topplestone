@@ -1,0 +1,114 @@
+# The parts of contraptions. This file is TOML.
+#
+# size  = voxels of 25 cm: away from the surface, along the axis (or up), and across.
+# mats  = one material for each layer away from the surface.
+# strength = newton. With more than this the part lets go.
+# speed and power = radians per second and newton metres for things that turn,
+#                   metres per second and newton for winches and rails.
+
+[[part]]
+key = "hinge"
+name = "Hinge"
+text = "Put it on a post. What touches its front swings. Leave no gap, the hinge is the gap."
+kind = "hinge"
+size = [1, 2, 1]
+mats = ["iron"]
+strength = 90000
+swing = [-115, 115]
+speed = 1.6
+power = 6000
+friction = 60
+
+[[part]]
+key = "strong_hinge"
+name = "Strong hinge"
+text = "For castle gates and drawbridges."
+kind = "hinge"
+size = [1, 4, 2]
+mats = ["dark_stone"]
+strength = 600000
+swing = [-115, 115]
+speed = 0.9
+power = 400000
+friction = 600
+
+[[part]]
+key = "axle"
+name = "Axle"
+text = "What touches its front turns. Wool, thatch and leaves on it catch the wind."
+kind = "axle"
+size = [2, 2, 2]
+mats = ["iron", "copper"]
+strength = 400000
+friction = 40
+wind = true
+
+[[part]]
+key = "motor"
+name = "Motor"
+text = "Turns what touches its front. Use it to go forward, stop, back, stop."
+kind = "axle"
+size = [2, 4, 4]
+mats = ["dark_stone", "copper"]
+strength = 900000
+speed = 0.7
+power = 260000
+
+[[part]]
+key = "wheel_axle"
+name = "Wheel axle"
+text = "Put it on the side of a cart. A round disc on its front rolls. Use it to drive."
+kind = "wheel"
+size = [1, 2, 2]
+mats = ["iron"]
+strength = 150000
+speed = 5.0
+power = 2500
+friction = 15
+
+[[part]]
+key = "clamp"
+name = "Clamp"
+text = "Holds what touches its front. Use it to let go, and again to grab."
+kind = "clamp"
+size = [1, 2, 2]
+mats = ["copper"]
+strength = 300000
+
+[[part]]
+key = "winch"
+name = "Winch"
+text = "Tie a rope to it. Use it to pull the rope in or let it out."
+kind = "winch"
+size = [2, 2, 2]
+mats = ["dark_stone", "copper"]
+strength = 200000
+speed = 1.2
+power = 120000
+
+[[part]]
+key = "rail"
+name = "Rail"
+text = "Rails join by themselves, also around corners and up slopes of two steps for each metre."
+kind = "rail"
+size = [1, 4, 4]
+mats = ["iron", "oak_log"]
+
+[[part]]
+key = "bogie"
+name = "Bogie"
+text = "Put it on a rail and build a cart on top. Use it to drive. Two of them carry a long cart."
+kind = "bogie"
+size = [3, 4, 4]
+mats = ["iron", "iron", "dark_stone"]
+# metres per second, and m/s² of its motor
+speed = 8.0
+power = 3.0
+
+[[part]]
+key = "switch"
+name = "Switch"
+text = "Wire it to other parts. Using it uses them all, from any distance."
+kind = "switch"
+size = [1, 2, 1]
+mats = ["copper"]

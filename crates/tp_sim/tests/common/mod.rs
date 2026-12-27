@@ -5,7 +5,7 @@ use tp_sim::scenes::Robot;
 use tp_sim::{Landmarks, PackSet, Sim, SimConfig, WorldSize};
 
 pub fn cfg(seed: u64) -> SimConfig {
-    SimConfig { seed, size: WorldSize::Test, ..SimConfig::default() }
+    SimConfig::island(seed, WorldSize::Test)
 }
 
 pub fn island(seed: u64) -> Robot {

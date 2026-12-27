@@ -1,0 +1,45 @@
+-- A walking song. The world is round: go straight on and you come home again.
+song   The Long Way Round
+when   day meadow, day coast
+tempo  108
+beats  3
+end    slow
+
+part tune   = ocarina/flute, loud 0.62, side 0.15, layer tune, room 0.4
+part lute   = lute, loud 0.21, side -0.3, from G3, room 0.3
+part bass   = pulse, loud 0.34, from E2, room 0.15
+part answer = kalimba/stones, loud 0.22, side 0.45, layer glow, room 0.45
+part frame  = frame, loud 0.26, side 0.1, layer glow, room 0.3
+part pad    = strings, loud 0.11, from G3, hearts 1, room 0.55
+part cello  = cello, loud 0.21, side -0.1, hearts 3, room 0.4
+part drum  = drum, loud 1.43, from C2, layer drums, room 0.4
+part low   = cello, loud 0.56, from E2, layer drums
+part brass = horn, loud 0.50, side 0.2, from E3, layer power, room 0.5
+
+section A
+chords | G | G | C | G | Em | C | D | D | G | D/F# | Em | C | G/D | D7 | G | G |
+tune   | D5:2 B4 | G4:3 | E4 G4 C5 | B4:3 | G4 B4 E5 | E5 D5 C5 | A4:3 | _:2 A4 | B4:2 D5 | A4:2 F#4 | G4:2 B4 | C5:2 E5 | D5:2 B4 | A4 G4 F#4 | G4:3 | .:3 |
+lute /0.5 | 1 3 4 5 4 3 |
+bass   | b . . | b . b? |
+answer | .:3 | . D5 G5 | .:3 | . B4 D5 | .:3 | .:3 | . D5 F#5 | A5 . . | .:3 | .:3 | .:3 | .:3 | .:3 | .:3 | . B4 D5 | G5 . . |
+frame  | x . x?:0.5 x?:0.5 |
+pad    | *:3 |
+cello  | G3:3 | _:3 | E3:3 | G3:3 | B3:3 | G3:3 | A3:3 | F#3:3 | G3:3 | A3:3 | G3:3 | E3:3 | D3:3 | C4:3 | B3:3 | _:3 |
+drum   | x! . x? | x . x |
+low    | b:3 |
+brass  | 1+3:3 |
+
+section B
+chords | Am | Em | C | G | Am | Em | C | D |
+tune   | C5:2 A4 | B4:2 G4 | E5:2 C5 | D5:3 | C5 D5 E5 | G5:2 E5 | E5 D5 C5 | A4:3 |
+lute /0.5 | 1 4 3 5 4 3 |
+bass   | b . . | b . b? |
+answer | .:3 | .:3 | .:3 | . B4 G4 | .:3 | .:3 | .:3 | . F#5 A5 |
+frame  | x . x?:0.5 x?:0.5 |
+pad    | *:3 |
+cello  | E3:3 | G3:3 | G3:3 | B3:3 | A3:3 | B3:3 | C4:3 | A3:3 |
+drum   | x! . x? | x . x |
+low    | b:3 |
+brass  | 1+3:3 |
+
+play A B A

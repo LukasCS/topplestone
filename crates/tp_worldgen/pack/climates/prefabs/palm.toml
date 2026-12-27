@@ -1,0 +1,352 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [1, 0, 1]
+
+[[box]]
+min = [0, 0, 0]
+size = [2, 6, 2]
+mat = "palm_log"
+[[box]]
+min = [0, 5, 0]
+size = [2, 6, 2]
+mat = "palm_log"
+[[box]]
+min = [0, 10, 0]
+size = [2, 6, 2]
+mat = "palm_log"
+[[box]]
+min = [1, 15, 0]
+size = [2, 6, 2]
+mat = "palm_log"
+[[box]]
+min = [2, 20, 0]
+size = [2, 6, 2]
+mat = "palm_log"
+[[box]]
+min = [3, 25, 0]
+size = [2, 6, 2]
+mat = "palm_log"
+[[ball]]
+center = [4, 31, 1]
+radius = 2.2
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [5, 32, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [6, 32, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [7, 32, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [8, 31, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [9, 31, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [10, 31, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [11, 30, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [12, 30, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [13, 29, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [1, 32, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [0, 32, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-1, 32, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-2, 31, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-3, 31, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-4, 31, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-5, 30, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-6, 30, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-7, 29, 0]
+size = [1, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 32, 2]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 32, 3]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 32, 4]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 31, 5]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 31, 6]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 31, 7]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 30, 8]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 30, 9]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 29, 10]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 32, -2]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 32, -3]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 32, -4]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 31, -5]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 31, -6]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 31, -7]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 30, -8]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 30, -9]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [3, 29, -10]
+size = [2, 2, 1]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [4, 32, 1]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [5, 32, 2]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [6, 32, 3]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [7, 31, 4]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [8, 31, 5]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [9, 30, 6]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [10, 30, 7]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [2, 32, 1]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [1, 32, 2]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [0, 32, 3]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-1, 31, 4]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-2, 31, 5]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-3, 30, 6]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-4, 30, 7]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [4, 32, -1]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [5, 32, -2]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [6, 32, -3]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [7, 31, -4]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [8, 31, -5]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [9, 30, -6]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [10, 30, -7]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [2, 32, -1]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [1, 32, -2]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [0, 32, -3]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-1, 31, -4]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-2, 31, -5]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-3, 30, -6]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true
+[[box]]
+min = [-4, 30, -7]
+size = [2, 2, 2]
+mat = "palm_leaves"
+only_empty = true

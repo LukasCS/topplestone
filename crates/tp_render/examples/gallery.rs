@@ -304,6 +304,7 @@ fn main() {
             look_at: Vec3::from_array(at),
             view_degrees: 70.0,
             warm_up: if time_only { 60 } else { 40 },
+            ..Shot::default()
         };
         let mut n = 0;
         let mut last = std::time::Instant::now();

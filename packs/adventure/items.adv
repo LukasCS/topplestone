@@ -1,0 +1,267 @@
+# Things in the bag, groups of materials, and what falls out of materials.
+# Short names belong to this pack; materials of the base game are written "core:stone".
+
+# ---- groups: "#wood" stands for any of them ----
+
+[[group]]
+key = "wood"
+name = "wood"
+any = ["core:oak_log", "core:planks", "frostwood:frost_log", "climates:palm_log", "climates:giant_log", "climates:dead_wood"]
+
+[[group]]
+key = "logs"
+name = "logs"
+any = ["core:oak_log", "frostwood:frost_log", "climates:palm_log", "climates:giant_log", "climates:dead_wood"]
+
+[[group]]
+key = "rock"
+name = "stone"
+any = ["core:stone", "core:dark_stone", "core:old_stone", "core:rubble", "climates:red_rock", "climates:pale_rock", "climates:basalt"]
+
+[[group]]
+key = "ore"
+name = "ore"
+any = ["core:copper", "core:iron"]
+
+[[group]]
+key = "hard"
+name = "hard things"
+any = ["core:stone", "core:dark_stone", "core:old_stone", "core:rubble", "core:brick", "core:copper", "core:iron", "core:glass", "core:ice", "core:lamp", "core:charcoal", "core:bone", "climates:red_rock", "climates:pale_rock", "climates:basalt", "climates:ember", "climates:crystal", "climates:reef"]
+
+[[group]]
+key = "timber"
+name = "wooden things"
+any = ["core:oak_log", "core:planks", "core:leaves", "core:thatch", "core:charcoal", "frostwood:frost_log", "frostwood:frost_needles", "climates:palm_log", "climates:palm_leaves", "climates:giant_log", "climates:giant_leaves", "climates:dead_wood", "climates:cactus", "climates:cactus_flower", "climates:mushroom_stem", "climates:mushroom_cap"]
+
+[[group]]
+key = "loose"
+name = "earth"
+any = ["core:grass", "core:dirt", "core:sand", "core:gravel", "core:clay", "core:moss", "core:rubble", "climates:lush_grass", "climates:snow", "climates:ash"]
+
+[[group]]
+key = "soft"
+name = "soft things"
+any = ["core:leaves", "core:thatch", "core:moss", "core:wool_white", "core:wool_red", "core:wool_orange", "core:wool_yellow", "core:wool_green", "core:wool_blue", "core:wool_purple", "core:wool_black", "climates:palm_leaves", "climates:giant_leaves", "climates:cactus_flower", "climates:mushroom_cap", "climates:coral_pink", "climates:coral_gold", "climates:coral_violet"]
+
+[[group]]
+key = "wool"
+name = "wool"
+any = ["core:wool_white", "core:wool_red", "core:wool_orange", "core:wool_yellow", "core:wool_green", "core:wool_blue", "core:wool_purple", "core:wool_black"]
+
+[[group]]
+key = "soil"
+name = "soil"
+any = ["core:grass", "core:dirt", "core:moss", "climates:lush_grass"]
+
+# ---- things ----
+
+[[item]]
+key = "fibre"
+name = "Fibre"
+text = "Tough threads from leaves and grass. Holds tools together."
+stack = 60
+
+[[item]]
+key = "berry"
+name = "Berries"
+text = "From leaves and bushes. Tumblebacks like them too."
+stack = 40
+food = { fills = 9, heals = 4, seconds = 4 }
+
+[[item]]
+key = "root"
+name = "Pale root"
+text = "Grows in the soil. Better when it is baked."
+stack = 40
+food = { fills = 12 }
+
+[[item]]
+key = "baked_root"
+name = "Baked root"
+stack = 40
+food = { fills = 26, heals = 12, seconds = 12 }
+
+[[item]]
+key = "egg"
+name = "Crownwing egg"
+text = "Lies in the nest each morning, if a Crownwing lives on your tower."
+stack = 20
+food = { fills = 10, heals = 5, seconds = 5 }
+
+[[item]]
+key = "sky_omelette"
+name = "Sky omelette"
+text = "One egg from the highest place you built."
+stack = 10
+food = { fills = 45, heals = 60, seconds = 20 }
+
+[[item]]
+key = "stew"
+name = "Root stew"
+stack = 10
+food = { fills = 45, heals = 35, seconds = 20 }
+
+[[item]]
+key = "acorn"
+name = "Acorn"
+text = "Plant it on soil under the open sky."
+stack = 40
+plant = { prefab = "core:oak", minutes = 14, ground = ["#soil"], room = 9 }
+
+[[item]]
+key = "bush_seed"
+name = "Bush seed"
+text = "Becomes a bush in a few minutes."
+stack = 40
+plant = { prefab = "core:bush", minutes = 6, ground = ["#soil"], room = 2 }
+
+[[item]]
+key = "gloamstone"
+name = "Gloamstone"
+text = "A dark splinter of a Gloamer. It drinks light and gives it back."
+stack = 40
+
+[[item]]
+key = "torch"
+name = "Torch"
+text = "Keeps creatures of the night at a distance while it burns."
+stack = 20
+light = { radius = 9, seconds = 240 }
+
+[[item]]
+key = "wooden_shield"
+name = "Wooden shield"
+stack = 1
+guard = { share = 0.5, lasts = 90 }
+
+[[item]]
+key = "copper_shield"
+name = "Copper shield"
+stack = 1
+guard = { share = 0.65, lasts = 260 }
+
+[[item]]
+key = "blast_jar"
+name = "Blast jar"
+stack = 10
+places = "core:blast_jar"
+
+[[item]]
+key = "cart"
+name = "Cart"
+text = "A tame Tumbleback pulls it. Heavy loads make it slow."
+stack = 1
+# Built from the stamp of this name in the pack "contraptions".
+places = "contraptions:cart"
+
+[[item]]
+key = "harness"
+name = "Harness"
+text = "Hold it and right-click a tame Tumbleback beside a cart: then it pulls the cart."
+stack = 4
+
+# ---- what falls out besides the material itself: pieces for one block, on average ----
+
+[[loot]]
+key = "leaves_fibre"
+from = "core:leaves"
+gives = "fibre"
+per_block = 0.5
+
+[[loot]]
+key = "leaves_berry"
+from = "core:leaves"
+gives = "berry"
+per_block = 0.14
+
+[[loot]]
+key = "leaves_acorn"
+from = "core:leaves"
+gives = "acorn"
+per_block = 0.05
+
+[[loot]]
+key = "leaves_seed"
+from = "core:leaves"
+gives = "bush_seed"
+per_block = 0.05
+
+[[loot]]
+key = "grass_fibre"
+from = "core:grass"
+gives = "fibre"
+per_block = 2.0
+
+[[loot]]
+key = "grass_root"
+from = "core:grass"
+gives = "root"
+per_block = 0.8
+
+# The plants of the planet give the same as those of the island.
+
+[[loot]]
+key = "palm_leaves_fibre"
+from = "climates:palm_leaves"
+gives = "fibre"
+per_block = 0.5
+
+[[loot]]
+key = "palm_leaves_berry"
+from = "climates:palm_leaves"
+gives = "berry"
+per_block = 0.14
+
+[[loot]]
+key = "palm_leaves_seed"
+from = "climates:palm_leaves"
+gives = "bush_seed"
+per_block = 0.05
+
+[[loot]]
+key = "giant_leaves_fibre"
+from = "climates:giant_leaves"
+gives = "fibre"
+per_block = 0.5
+
+[[loot]]
+key = "giant_leaves_berry"
+from = "climates:giant_leaves"
+gives = "berry"
+per_block = 0.14
+
+[[loot]]
+key = "giant_leaves_seed"
+from = "climates:giant_leaves"
+gives = "bush_seed"
+per_block = 0.05
+
+[[loot]]
+key = "giant_leaves_acorn"
+from = "climates:giant_leaves"
+gives = "acorn"
+per_block = 0.05
+
+[[loot]]
+key = "lush_grass_fibre"
+from = "climates:lush_grass"
+gives = "fibre"
+per_block = 2.0
+
+[[loot]]
+key = "lush_grass_root"
+from = "climates:lush_grass"
+gives = "root"
+per_block = 0.8
+
+[[loot]]
+key = "cactus_fibre"
+from = "climates:cactus"
+gives = "fibre"
+per_block = 0.5
+
+[[loot]]
+key = "cactus_flower_berry"
+from = "climates:cactus_flower"
+gives = "berry"
+per_block = 0.8

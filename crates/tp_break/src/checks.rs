@@ -4,7 +4,7 @@ use crate::reader::Reader;
 use crate::spans::Infos;
 use crate::*;
 use std::collections::HashSet;
-use tp_core::{Effect, MatKind, hash_u64, testkit, voxel_center};
+use tp_core::{Effect, MatKind, PlanetShape, WorldShape, hash_u64, testkit};
 
 struct Dice(u64);
 
@@ -24,11 +24,12 @@ impl Dice {
 fn held(w: &VoxelGrid, t: &MatTable) -> HashSet<IVec3> {
     let solid = |v| t.kind(w.get(v)) == MatKind::Solid;
     let grain = |v| t.kind(w.get(v)) == MatKind::Grain;
-    let mut seen: HashSet<IVec3> = w.filled().filter(|f| f.1 == Mat::BEDROCK).map(|f| f.0).collect();
+    let anchor = |v: IVec3, m| m == Mat::BEDROCK || w.info().is_anchor(v) && t.is_solid(m);
+    let mut seen: HashSet<IVec3> = w.filled().filter(|f| anchor(f.0, f.1)).map(|f| f.0).collect();
     let mut todo: Vec<IVec3> = seen.iter().copied().collect();
     while let Some(v) = todo.pop() {
         for d in bits::DIRS {
-            let n = v + d;
+            let Some(n) = w.info().step(v, d) else { continue };
             let carries = d == IVec3::Y && (solid(n) || grain(n));
             if (carries || solid(v) && solid(n)) && seen.insert(n) {
                 todo.push(n);
@@ -44,10 +45,13 @@ fn check_parts(w: &VoxelGrid, t: &MatTable, parts: &[Loose], seen: &mut HashSet<
         let leaves: HashSet<_> = l.leaves.iter().map(|l| l.0).collect();
         assert_eq!(leaves.len(), l.leaves.len(), "a leaf appears twice");
         assert!(l.count() > 0 && l.count() <= Caps::MAX_BODY_VOXELS);
-        let lo = l.voxels().reduce(IVec3::min).unwrap();
-        let hi = l.voxels().reduce(IVec3::max).unwrap();
-        assert!((hi - lo).max_element() < Caps::MAX_BODY_AXIS);
+        if !w.info().is_planet() {
+            let lo = l.voxels().reduce(IVec3::min).unwrap();
+            let hi = l.voxels().reduce(IVec3::max).unwrap();
+            assert!((hi - lo).max_element() < Caps::MAX_BODY_AXIS);
+        }
         for v in l.voxels() {
+            assert_eq!(w.info().canon(v), Some(v), "not a true address");
             assert!(seen.insert(v), "parts overlap");
             assert!(t.kind(w.get(v)) == MatKind::Solid && w.get(v) != Mat::BEDROCK);
         }
@@ -73,6 +77,13 @@ impl Run {
         for l in &parts {
             let p = take_out(&mut self.w, l, &mut next);
             assert_eq!(p.grid.solid_count(), l.count());
+            if let WorldShape::Patch(home) = p.grid.info().shape {
+                // Every voxel is still where it was.
+                let there: HashSet<_> = p.grid.filled().filter_map(|f| home.home(f.0)).collect();
+                assert!(l.voxels().all(|v| there.contains(&v)));
+                let size = p.grid.size_voxels().max_element();
+                assert!(size <= Caps::MAX_BODY_AXIS + 8, "{size}");
+            }
             self.fallen += l.count();
             self.causes.insert(l.cause);
         }
@@ -102,10 +113,23 @@ impl Run {
         }
     }
 
+    /// Some place. On the planet mostly near the seams, also with addresses beside a face.
+    fn place(&self, dice: &mut Dice) -> IVec3 {
+        let WorldShape::Planet(p) = self.w.info().shape else {
+            return dice.place(self.w.size_voxels());
+        };
+        let mut side = |far: i32| match dice.roll(3) {
+            0 => dice.roll(p.face),
+            1 => dice.roll(24) - far,
+            _ => p.face - 24 + dice.roll(24 + far),
+        };
+        let (x, z) = (side(20), side(0));
+        p.atlas(dice.roll(6) as usize, IVec3::new(x, dice.roll(40), z))
+    }
+
     fn random_edit(&mut self, dice: &mut Dice, e: &mut Edits) {
-        let size = self.w.size_voxels();
         let names = ["stone", "planks", "iron", "dirt", "sand", "leaves", "brick", "wool_red"];
-        let at = dice.place(size);
+        let at = self.place(dice);
         match dice.roll(10) {
             0..5 => {
                 // A box that starts at something that exists, on blocks or anywhere.
@@ -151,30 +175,47 @@ impl Run {
                 while low.y > 4 && self.w.get(low).is_air() {
                     low.y -= 1;
                 }
-                let plan = blast(&self.w, &self.t, &Blast { at: voxel_center(low), effect });
+                let at = self.w.info().center(low);
+                let plan = blast(&self.w, &self.t, &Blast { at, effect });
                 e.apply(&mut self.w, &plan);
             }
         }
     }
 }
 
+/// A tiny ball: 6 faces of 16 x 16 m, 16 m of layers around a hollow middle of 5 m.
+const BALL: PlanetShape = PlanetShape { face: 64, layers: 64, core: 20 };
+
+fn ball(t: &MatTable) -> VoxelGrid {
+    let mut w = VoxelGrid::planet(BALL);
+    for face in 0..6 {
+        let corner = BALL.atlas(face, IVec3::ZERO);
+        w.fill_box(corner, corner + IVec3::new(64, 9, 64), testkit::mat(t, "stone"));
+    }
+    w
+}
+
 fn start(budget: Budget, tell: bool) -> Run {
+    start_on(budget, tell, false)
+}
+
+fn start_on(budget: Budget, tell: bool, planet: bool) -> Run {
     let t = testkit::materials();
-    let w = testkit::flat(&t, UVec3::new(6, 6, 6), 9);
+    let w = if planet { ball(&t) } else { testkit::flat(&t, UVec3::new(6, 6, 6), 9) };
     let reach = ReachMap::new(&w, &t);
     Run { w, t, reach, budget, fallen: 0, causes: HashSet::new(), tell }
 }
 
 #[test]
 fn break_reach_same() {
-    for tell in [true, false] {
-        let mut run = start(Budget::default(), tell);
+    for (tell, planet) in [(true, false), (false, false), (true, true)] {
+        let mut run = start_on(Budget::default(), tell, planet);
         let mut dice = Dice(if tell { 0 } else { 1 << 20 });
         for n in 0..500 {
             let mut e = Edits::new();
             run.random_edit(&mut dice, &mut e);
             run.calm(e, Quake::Calm);
-            if n % 10 == 9 {
+            if n % if planet { 50 } else { 10 } == 9 {
                 run.assert_right();
                 run.assert_held();
                 // Nothing is "just held" here, so a world read from nothing is the same too.
@@ -193,7 +234,13 @@ fn break_reach_same() {
 /// A tiny budget and new edits in the middle of unfinished work lead to a right end too.
 #[test]
 fn break_small_budget() {
-    let mut run = start(Budget { leaves: 7, spans: 5 }, true);
+    for planet in [false, true] {
+        small_budget(planet);
+    }
+}
+
+fn small_budget(planet: bool) {
+    let mut run = start_on(Budget { leaves: 7, spans: 5 }, true, planet);
     let mut dice = Dice(1 << 30);
     let mut e = Edits::new();
     for n in 0..400 {

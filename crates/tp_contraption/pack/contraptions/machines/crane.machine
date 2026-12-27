@@ -1,0 +1,29 @@
+# Parts, ropes and wires of prefabs/crane.toml. This file is TOML.
+
+[[part]]
+key = "contraptions:motor"
+min = [9, 29, 2]
+size = [4, 2, 4]
+out = [0, 1, 0]
+axis = [0, 1, 0]
+
+[[part]]
+key = "contraptions:winch"
+min = [34, 29, 3]
+size = [2, 2, 2]
+out = [0, -1, 0]
+axis = [0, -1, 0]
+
+[[part]]
+key = "contraptions:clamp"
+min = [34, 8, 3]
+size = [2, 1, 2]
+out = [0, -1, 0]
+axis = [0, -1, 0]
+
+[[rope]]
+from = [34, 29, 3]
+to = [34, 10, 3]
+from_at = [35.0, 29.0, 4.0]
+to_at = [35.0, 11.0, 4.0]
+length = 4.5

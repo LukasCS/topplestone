@@ -12,7 +12,7 @@ fn main() {
         Some("big") => WorldSize::Big,
         _ => WorldSize::Test,
     };
-    let mut r = Robot::new(SimConfig { seed, size, ..SimConfig::default() }, PackSet::builtin());
+    let mut r = Robot::new(SimConfig::island(seed, size), PackSet::builtin());
     let result = r.play_round();
     for e in &r.events {
         match e {

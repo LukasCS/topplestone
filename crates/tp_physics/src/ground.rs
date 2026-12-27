@@ -3,9 +3,11 @@
 //! Only bricks near live bodies are in it. One collider for all bricks has no seams, so
 //! nothing has to be joined and bodies do not catch on inner edges.
 
+use crate::bent::BentGround;
+use crate::body::rows_of;
 use glam::{IVec3, Vec3};
 use rapier3d::prelude::*;
-use tp_core::{BRICK_V, Brick, Change, Edits, VOXEL_M, VoxelGrid};
+use tp_core::{BRICK_V, Brick, Change, Edits, VOXEL_M, VoxelGrid, WorldInfo};
 
 /// Steps until an unused brick is taken out: 2 seconds.
 const QUIET: u32 = 120;
@@ -18,6 +20,11 @@ const OUT_EVERY: u32 = 30;
 
 #[derive(Default)]
 pub(crate) struct Ground {
+    /// The ground of the planet. Then nothing else in here is used.
+    pub bent: BentGround,
+    groups: InteractionGroups,
+    /// The planet that `bent` belongs to.
+    world: Option<WorldInfo>,
     pub collider: Option<ColliderHandle>,
     /// Per world brick: the last step that needed it, 0 = not in the collider.
     seen: Vec<u32>,
@@ -42,6 +49,9 @@ fn empty(size: IVec3) -> Voxels {
 /// The voxels go in one by one on purpose: `Voxels::new` with a list walks over a hash map
 /// with a random order, and then two equal runs would give different results.
 pub(crate) fn shape_for(g: &VoxelGrid) -> SharedShape {
+    if let Some(bent) = crate::bent::piece_shape(g) {
+        return bent;
+    }
     let mut out: Option<Voxels> = None;
     for (v, _) in g.filled() {
         match &mut out {
@@ -54,6 +64,26 @@ pub(crate) fn shape_for(g: &VoxelGrid) -> SharedShape {
     SharedShape::new(out.unwrap_or_else(|| empty(IVec3::ZERO)))
 }
 
+/// Changes the shape of a body from one grid to another. If both have the same size, only the
+/// voxels that differ are written: a hit breaks a few out of thousands.
+pub(crate) fn change_shape(c: &mut Collider, old: &VoxelGrid, new: &VoxelGrid) {
+    if old.info() == new.info()
+        && let Some(s) = c.shape_mut().as_voxels_mut()
+    {
+        for i in 0..new.brick_count() {
+            let (a, b) = (rows_of(old.brick(i)), rows_of(new.brick(i)));
+            for n in (0..64).filter(|&n| a[n] != b[n]) {
+                let row = new.brick_pos(i) * BRICK_V + IVec3::new(0, n as i32 >> 3, n as i32 & 7);
+                for x in (0..8).filter(|x| (a[n] ^ b[n]) >> x & 1 == 1) {
+                    s.set_voxel(row + IVec3::new(x, 0, 0), b[n] >> x & 1 == 1);
+                }
+            }
+        }
+        return;
+    }
+    c.set_shape(shape_for(new));
+}
+
 fn shape(colliders: &mut ColliderSet, handle: ColliderHandle) -> Option<&mut Voxels> {
     colliders.get_mut(handle)?.shape_mut().as_voxels_mut()
 }
@@ -61,11 +91,24 @@ fn shape(colliders: &mut ColliderSet, handle: ColliderHandle) -> Option<&mut Vox
 impl Ground {
     /// Number of bricks in the collider.
     pub fn bricks(&self) -> usize {
-        self.inside.len()
+        self.inside.len() + self.bent.bricks()
     }
 
     /// Starts from nothing if there is no collider yet or the world has another size.
     pub fn prepare(&mut self, p: &mut PhysicsWorld, w: &VoxelGrid, groups: InteractionGroups) {
+        if w.info().is_planet() {
+            if self.world != Some(*w.info()) {
+                self.bent.clear(p);
+                if let Some(old) = self.collider.take() {
+                    p.remove_collider(old);
+                }
+                *self = Ground { groups, world: Some(*w.info()), ..Ground::default() };
+            }
+            return;
+        }
+        if self.world.take().is_some() {
+            self.bent.clear(p);
+        }
         if self.collider.is_some() && self.seen.len() == w.brick_count() as usize {
             return;
         }
@@ -85,6 +128,9 @@ impl Ground {
 
     /// Takes over world edits in the bricks that are in the collider.
     pub fn edit(&mut self, p: &mut PhysicsWorld, w: &VoxelGrid, solid: &[bool; 256], e: &Edits) {
+        if w.info().is_planet() {
+            return self.bent.edit(p, w, solid, e, self.groups);
+        }
         let changed = |c: &Change| solid[c.old.0 as usize] != solid[c.new.0 as usize];
         let known = |b: &u32| self.seen.get(*b as usize).is_some_and(|&s| s != 0);
         // Asking for the shape makes rapier look at all contacts again. So only if it must be.
@@ -134,6 +180,9 @@ impl Ground {
         step: u32,
         load: &mut Vec<u32>,
     ) {
+        if w.info().is_planet() {
+            return self.bent.update(p, w, solid, step, self.groups);
+        }
         let mut ahead = 0;
         for i in std::mem::take(&mut self.soon) {
             if ahead == AHEAD_PER_STEP {
@@ -186,6 +235,9 @@ impl Ground {
     /// Compares every voxel of the collider with the world. For tests.
     #[cfg(test)]
     pub fn check(&self, p: &PhysicsWorld, w: &VoxelGrid, solid: &[bool; 256]) -> Result<u32, String> {
+        if w.info().is_planet() {
+            return self.bent.check(p, w, solid).map(|n| n as u32);
+        }
         let Some(s) = self.collider.and_then(|h| p.colliders.get(h)) else { return Ok(0) };
         let s = s.shape().as_voxels().ok_or("no voxels")?;
         let mut n = 0;

@@ -2,7 +2,8 @@
 
 use crate::{CellState, Class, level};
 use glam::IVec3;
-use tp_core::{Brick, Change, Down, Edits, Mat, MatTable, VoxelGrid, hash_u64};
+use std::collections::HashMap;
+use tp_core::{Brick, Change, ChunkView, Down, Edits, Mat, MatTable, VoxelGrid, hash_u64};
 
 /// How many voxels sideways fresh water can see a drop.
 pub const SIGHT: i32 = 8;
@@ -73,10 +74,10 @@ fn rows(w: &VoxelGrid, v: IVec3, beside: IVec3, axis: usize) -> [u32; 2] {
             _ => (m & 1) | (m >> 3 & 2) | (m >> 6 & 4) | (m >> 9 & 8),
         }) as u32
     };
-    let eight = |brick: Option<u32>, (leaf, shift): (usize, i32)| match brick.map(|i| w.brick(i)) {
-        None | Some(Brick::Uniform(Mat::AIR)) => 0,
-        Some(Brick::Uniform(_)) => 255,
-        Some(Brick::Dense(d)) => {
+    let eight = |brick: &Brick, (leaf, shift): (usize, i32)| match brick {
+        Brick::Uniform(Mat::AIR) => 0,
+        Brick::Uniform(_) => 255,
+        Brick::Dense(d) => {
             four(d.masks()[leaf], shift) | four(d.masks()[leaf + stride], shift) << 4
         }
     };
@@ -88,12 +89,32 @@ fn rows(w: &VoxelGrid, v: IVec3, beside: IVec3, axis: usize) -> [u32; 2] {
     for i in 0..3 {
         b1[axis] = middle + i - 1;
         b2[axis] = b1[axis];
-        let brick = w.brick_index(b1);
-        let brick2 = if one_brick { brick } else { w.brick_index(b2) };
+        if is_beside(w, b1) {
+            // Over a seam of the planet, where bricks lie turned.
+            let (brick, brick2) = (w.brick_copy(b1), w.brick_copy(b2));
+            out[0] |= eight(&brick, place1) << (8 * i);
+            out[1] |= eight(&brick2, place2) << (8 * i);
+            continue;
+        }
+        let brick = w.brick_at(b1);
+        let brick2 = if one_brick { brick } else { w.brick_at(b2) };
         out[0] |= eight(brick, place1) << (8 * i);
         out[1] |= eight(brick2, place2) << (8 * i);
     }
     out.map(|r| r >> (v[axis] & 7) & 0x1ffff)
+}
+
+/// Does this brick lie beside a face of the planet, so that it means a brick of another face?
+fn is_beside(w: &VoxelGrid, brick: IVec3) -> bool {
+    w.info().is_planet()
+        && w.chunk_index(brick >> 2).is_some_and(|c| matches!(w.chunk(c), ChunkView::Alias { .. }))
+}
+
+/// The true address of a voxel. Everything that is remembered needs it: a place beside a face
+/// of the planet has two names. `None` = outside.
+#[inline]
+pub(crate) fn canon(w: &VoxelGrid, v: IVec3) -> Option<IVec3> {
+    if w.info().is_planet() { w.info().canon(v) } else { w.contains(v).then_some(v) }
 }
 
 /// Both halves of a row as seen from the middle: bit k - 1 is the voxel k steps away.
@@ -228,7 +249,8 @@ impl Pen {
     }
 
     fn set(&mut self, w: &mut VoxelGrid, e: &mut Edits, at: IVec3, m: Mat) {
-        let Some(brick) = w.brick_index_of_voxel(at) else { return };
+        let Some(at) = canon(w, at) else { return };
+        let Some(brick) = w.brick_index(at >> 3) else { return };
         let old = w.set(at, m);
         if old != m {
             e.changes.push(Change { at, old, new: m });
@@ -287,7 +309,7 @@ pub(crate) fn run(w: &mut VoxelGrid, s: &mut CellState, cap: usize, tick: u64, s
                 pen.set(w, e, to, m);
                 pen.set(w, e, v, other);
                 if s.fire.contains(v) {
-                    carried.push((v, to));
+                    carried.extend(canon(w, to).map(|to| (v, to)));
                 }
             }
         }
@@ -298,16 +320,58 @@ pub(crate) fn run(w: &mut VoxelGrid, s: &mut CellState, cap: usize, tick: u64, s
 /// Wakes grains, water and sea next to changed voxels. Give it all edits of a tick, once.
 pub fn wake(s: &mut CellState, w: &VoxelGrid, e: &Edits) {
     let mut fire_hit = false;
+    // A tower that lands writes 25,000 voxels in one step, and hardly any of them lies beside
+    // something that can move.
+    let mut near = (e.changes.len() > 64).then(Movers::default);
     for c in &e.changes {
         fire_hit |= s.fire.contains(c.at);
-        wake_at(s, w, c.at, c.old);
+        let calm = near.as_mut().is_some_and(|n| !n.near(s, w, c.at));
+        wake_at(s, w, c.at, c.old, calm);
     }
     if fire_hit {
         s.fire.drop_changed(w);
     }
 }
 
-fn wake_at(s: &mut CellState, w: &VoxelGrid, at: IVec3, old: Mat) {
+/// Remembers for a long list of changes which bricks hold something that can move.
+#[derive(Default)]
+struct Movers {
+    bricks: HashMap<IVec3, bool>,
+    /// The bricks of the last question and its answer. Changes come in rows.
+    last: Option<(IVec3, IVec3, bool)>,
+}
+
+impl Movers {
+    /// False if none of the 26 neighbours of the voxel can move.
+    fn near(&mut self, s: &CellState, w: &VoxelGrid, at: IVec3) -> bool {
+        let (lo, hi): (IVec3, IVec3) = ((at - 1) >> 3, (at + 1) >> 3);
+        if let Some((l, h, any)) = self.last
+            && (l, h) == (lo, hi)
+        {
+            return any;
+        }
+        let mut any = false;
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let b = IVec3::new(x, y, z);
+                    let holds = |brick: &Brick| match brick {
+                        Brick::Uniform(m) => s.class(*m).moves(),
+                        Brick::Dense(d) => d.mats().iter().any(|&m| s.class(Mat(m)).moves()),
+                    };
+                    any |= *self.bricks.entry(b).or_insert_with(|| {
+                        if is_beside(w, b) { holds(&w.brick_copy(b)) } else { holds(w.brick_at(b)) }
+                    });
+                }
+            }
+        }
+        self.last = Some((lo, hi, any));
+        any
+    }
+}
+
+/// `calm` = none of the neighbours can move, so none has to be woken.
+fn wake_at(s: &mut CellState, w: &VoxelGrid, at: IVec3, old: Mat, calm: bool) {
     if !w.contains(at) {
         return;
     }
@@ -319,7 +383,9 @@ fn wake_at(s: &mut CellState, w: &VoxelGrid, at: IVec3, old: Mat) {
     }
 
     let is_solid = |c| matches!(c, Class::Solid | Class::Unknown);
-    if is_solid(now) || is_solid(old) {
+    if calm {
+        // Nothing to wake.
+    } else if is_solid(now) || is_solid(old) {
         wake_around(s, w, at, |o, _| o != IVec3::ZERO);
     } else if old == Class::Grain && now.lets_grains_in() {
         // Only grains beside and above can use the new gap.

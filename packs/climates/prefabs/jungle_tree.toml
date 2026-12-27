@@ -1,0 +1,26 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [1, 0, 1]
+
+[[box]]
+min = [0, 0, 0]
+size = [3, 22, 3]
+mat = "giant_log"
+[[box]]
+min = [3, 14, 1]
+size = [4, 2, 1]
+mat = "giant_log"
+[[ball]]
+center = [1, 24, 1]
+radius = 6.4
+mat = "giant_leaves"
+only_empty = true
+[[ball]]
+center = [7, 17, 1]
+radius = 3.6
+mat = "giant_leaves"
+only_empty = true
+[[ball]]
+center = [-3, 20, 3]
+radius = 3.4
+mat = "giant_leaves"
+only_empty = true

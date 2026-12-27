@@ -2,17 +2,25 @@ use glam::IVec3;
 
 /// Leaves in one page: 8 x 8 x 8, the size of a chunk.
 const PAGE: usize = 512;
+/// Pages whose numbers lie in one table: 8 x 8 x 8 pages.
+const TABLE: usize = 512;
 
 /// One 64-bit mask per leaf for a box of leaves. Only touched parts use memory, reading and
 /// writing take a few steps, and the order of [`LeafMap::iter`] is always the same.
+///
+/// A map for the large planet (130 million leaves) starts with 16 KB: the numbers of the pages
+/// lie in tables that are made when a leaf near them is written for the first time.
 #[derive(Clone, Debug, Default)]
 pub struct LeafMap {
     origin: IVec3, // in pages
     size: IVec3,   // in pages
+    /// Number of the table for each 8 x 8 x 8 pages plus one, 0 = no table.
+    top: Vec<u32>,
     /// Page number plus one, 0 = no page.
     table: Vec<u32>,
     pages: Vec<u64>,
-    used: Vec<u32>,
+    /// The place in `table` and the position of every page, in the order of the first writing.
+    used: Vec<(u32, IVec3)>,
     leaves: u32,
 }
 
@@ -22,42 +30,60 @@ impl LeafMap {
         let origin: IVec3 = lo >> 3;
         let pages_hi: IVec3 = (hi + 7) >> 3;
         let size = (pages_hi - origin).max(IVec3::ZERO);
+        let tables: IVec3 = (size + 7) >> 3;
         LeafMap {
             origin,
             size,
-            table: vec![0; size.element_product() as usize],
+            top: vec![0; tables.element_product() as usize],
             ..LeafMap::default()
         }
     }
 
+    /// Place in `top`, place in the table, place in the page.
     #[inline]
-    fn slot(&self, leaf: IVec3) -> Option<(usize, usize)> {
+    fn slot(&self, leaf: IVec3) -> Option<(usize, usize, usize)> {
         let page: IVec3 = leaf >> 3;
         let p = page - self.origin;
         let s = self.size;
         let ok = (p.x as u32) < s.x as u32 && (p.y as u32) < s.y as u32 && (p.z as u32) < s.z as u32;
-        let q: IVec3 = leaf & 7;
-        ok.then(|| ((p.x + s.x * (p.z + s.z * p.y)) as usize, (q.x + 8 * q.z + 64 * q.y) as usize))
+        let inside = |v: IVec3| {
+            let q: IVec3 = v & 7;
+            (q.x + 8 * q.z + 64 * q.y) as usize
+        };
+        ok.then(|| {
+            let (t, n): (IVec3, IVec3) = (p >> 3, (s + 7) >> 3);
+            ((t.x + n.x * (t.z + n.z * t.y)) as usize, inside(p), inside(leaf))
+        })
     }
 
     /// 0 for leaves that were never written or lie outside the box.
     #[inline]
     pub fn get(&self, leaf: IVec3) -> u64 {
-        match self.slot(leaf) {
-            Some((t, i)) if self.table[t] != 0 => {
-                self.pages[(self.table[t] as usize - 1) * PAGE + i]
-            }
-            _ => 0,
+        let Some((top, t, i)) = self.slot(leaf) else { return 0 };
+        match self.top[top] {
+            0 => 0,
+            n => match self.table[(n as usize - 1) * TABLE + t] {
+                0 => 0,
+                page => self.pages[(page as usize - 1) * PAGE + i],
+            },
         }
     }
 
     pub fn set(&mut self, leaf: IVec3, mask: u64) {
-        let Some((t, i)) = self.slot(leaf) else { return };
+        let Some((top, t, i)) = self.slot(leaf) else { return };
+        if self.top[top] == 0 {
+            if mask == 0 {
+                return;
+            }
+            self.table.resize(self.table.len() + TABLE, 0);
+            self.top[top] = (self.table.len() / TABLE) as u32;
+        }
+        let t = (self.top[top] as usize - 1) * TABLE + t;
         if self.table[t] == 0 {
             if mask == 0 {
                 return;
             }
-            self.used.push(t as u32);
+            self.used.push((t as u32, leaf >> 3));
             self.table[t] = self.used.len() as u32;
             if self.pages.len() < self.used.len() * PAGE {
                 self.pages.resize(self.used.len() * PAGE, 0);
@@ -95,7 +121,7 @@ impl LeafMap {
 
     /// Empties the map and keeps its memory.
     pub fn clear(&mut self) {
-        for &t in &self.used {
+        for &(t, _) in &self.used {
             self.table[t as usize] = 0;
         }
         self.pages[..self.used.len() * PAGE].fill(0);
@@ -104,9 +130,7 @@ impl LeafMap {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (IVec3, u64)> + '_ {
-        self.used.iter().enumerate().flat_map(move |(n, &t)| {
-            let (t, s) = (t as i32, self.size);
-            let page = IVec3::new(t % s.x, t / (s.x * s.z), t / s.x % s.z) + self.origin;
+        self.used.iter().enumerate().flat_map(move |(n, &(_, page))| {
             self.pages[n * PAGE..(n + 1) * PAGE].iter().enumerate().filter(|p| *p.1 != 0).map(
                 move |(i, &mask)| {
                     let i = i as i32;

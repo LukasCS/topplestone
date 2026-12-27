@@ -7,7 +7,7 @@
 
 use crate::noise::value;
 use crate::plan::{Frame, Plan, cell_of};
-use crate::terrain::{BANK, GATE_HALF, Heights, Land, Mats, POND_DEPTH};
+use crate::terrain::{BANK, GATE_HALF, Land, Mats, POND_DEPTH};
 use crate::Stone;
 use glam::{IVec2, IVec3, Vec2};
 use tp_core::{Fixture, FixtureKind, Mat, VOXEL_M, VoxelGrid, hash01};
@@ -20,17 +20,33 @@ pub struct Build<'a> {
     pub seed: u64,
 }
 
+/// What differs between the towers. Numbers are voxels above the foot.
+#[derive(Copy, Clone, Debug)]
+pub struct Tower {
+    pub height: i32,
+    /// 0 = a wide way in on the ground (or none at all: -1). A multiple of 16 = a narrow door
+    /// high up, at a corner of the stairs.
+    pub door: i32,
+    /// Windows below this height are closed with glass.
+    pub panes_below: i32,
+}
+
+impl Tower {
+    /// The first one, 24 m high.
+    pub const FIRST: Tower = Tower { height: 96, door: 0, panes_below: 0 };
+}
+
 impl Build<'_> {
-    fn set(&mut self, x: i32, y: i32, z: i32, m: Mat) {
+    pub fn set(&mut self, x: i32, y: i32, z: i32, m: Mat) {
         let at = self.frame.voxel(x, y, z);
         self.w.set(at, m);
     }
 
-    fn get(&self, x: i32, y: i32, z: i32) -> Mat {
+    pub fn get(&self, x: i32, y: i32, z: i32) -> Mat {
         self.w.get(self.frame.voxel(x, y, z))
     }
 
-    fn fill(&mut self, lo: [i32; 3], hi: [i32; 3], m: Mat) {
+    pub fn fill(&mut self, lo: [i32; 3], hi: [i32; 3], m: Mat) {
         self.frame.fill(self.w, IVec3::from_array(lo), IVec3::from_array(hi), m);
     }
 
@@ -85,33 +101,49 @@ impl Build<'_> {
 
     // ---- the Topplestone ----
 
-    /// 5 x 5 m, 24 m of wall, hollow, stairs inside, the Heart on a plinth on top.
-    pub fn stone(&mut self, foot: i32) -> Stone {
-        let c = cell_of(self.plan.stone);
+    /// 5 x 5 m, 24 m of wall, hollow, stairs inside, the Heart on a plinth on top. `c` is its
+    /// middle in plan cells.
+    pub fn stone(&mut self, c: IVec2, foot: i32, tower: Tower) -> Stone {
         let (x0, z0) = (c.x - 10, c.y - 10);
         let (old, dark) = (self.mats.old_stone, self.mats.dark_stone);
-        let top = foot + 96;
+        let top = foot + tower.height;
 
         // A paved floor in the ground, then the walls.
         self.fill([x0, foot - 1, z0], [x0 + 20, foot, z0 + 20], old);
         self.fill([x0, foot, z0], [x0 + 20, top, z0 + 20], old);
-        for band in [30, 62] {
+        for band in [30, 62].into_iter().filter(|b| b + 10 < tower.height) {
             self.fill([x0, foot + band, z0], [x0 + 20, foot + band + 2, z0 + 20], dark);
         }
         self.fill([x0 + 4, foot, z0 + 4], [x0 + 16, top, z0 + 16], Mat::AIR);
 
         // The way in faces the Hearth (-x), with a rounded top.
-        self.fill([x0, foot, c.y - 3], [x0 + 4, foot + 8, c.y + 3], Mat::AIR);
-        self.fill([x0, foot + 8, c.y - 2], [x0 + 4, foot + 9, c.y + 2], Mat::AIR);
+        if tower.door == 0 {
+            self.fill([x0, foot, c.y - 3], [x0 + 4, foot + 8, c.y + 3], Mat::AIR);
+            self.fill([x0, foot + 8, c.y - 2], [x0 + 4, foot + 9, c.y + 2], Mat::AIR);
+        }
 
         // Narrow windows, the same on two opposite sides so that the tower stands true.
         for (level, along_x) in [(20, false), (36, true), (52, false), (70, true), (82, false)] {
+            if level + 14 > tower.height {
+                break;
+            }
             let (lo, hi) = (foot + level, foot + level + 6);
+            let pane = level < tower.panes_below;
             for side in [0, 16] {
                 if along_x {
                     self.fill([c.x - 1, lo, z0 + side], [c.x + 1, hi, z0 + side + 4], Mat::AIR);
                 } else {
                     self.fill([x0 + side, lo, c.y - 1], [x0 + side + 4, hi, c.y + 1], Mat::AIR);
+                }
+                if pane {
+                    // Glass at the outer side of the wall, so that no dry pocket lies in the sea.
+                    let out = if side == 0 { 0 } else { 3 };
+                    let (a, b) = if along_x {
+                        ([c.x - 1, lo, z0 + side + out], [c.x + 1, hi, z0 + side + out + 1])
+                    } else {
+                        ([x0 + side + out, lo, c.y - 1], [x0 + side + out + 1, hi, c.y + 1])
+                    };
+                    self.fill(a, b, self.mats.glass);
                 }
             }
         }
@@ -128,6 +160,10 @@ impl Build<'_> {
         // The roof floor, then stairs that wind up to it and cut their own way through.
         self.fill([x0 + 4, top - 2, z0 + 4], [x0 + 16, top, z0 + 16], old);
         self.stairs(x0 + 4, z0 + 4, foot, top);
+        if tower.door > 0 {
+            let y = foot + tower.door;
+            self.fill([x0, y, z0 + 4], [x0 + 4, y + 9, z0 + 8], Mat::AIR);
+        }
 
         // The plinth in the middle of the roof, above the battlements, and the Heart.
         self.fill([x0 + 8, top, z0 + 8], [x0 + 12, top + 4, z0 + 12], old);
@@ -137,7 +173,7 @@ impl Build<'_> {
         let b = self.frame.voxel(x0 + 19, top + 5, z0 + 19);
         let h0 = self.frame.voxel(x0 + 9, top + 4, z0 + 9);
         let h1 = self.frame.voxel(x0 + 10, top + 5, z0 + 10);
-        Stone { min: a.min(b), max: a.max(b) + 1, heart: h0.min(h1) }
+        Stone { min: a.min(b), max: a.max(b) + 1, heart: h0.min(h1), way: crate::Way::Plain }
     }
 
     /// The inside is 3 x 3 m: eight 1 m places around an empty middle. Four flat corners and
@@ -193,7 +229,8 @@ impl Build<'_> {
     }
 
     /// Blocks that once fell from the builders' work, half sunk into the hill.
-    pub fn fallen_blocks(&mut self, heights: &Heights) {
+    /// `top` is the first free layer of a plan cell.
+    pub fn fallen_blocks(&mut self, top: &dyn Fn(IVec2) -> i32) {
         let c = cell_of(self.plan.stone);
         let far = (self.plan.stone_flat / VOXEL_M) as i32;
         for (i, (dx, dz)) in [(-5, 4), (3, 6), (6, -3), (-2, -6), (-6, -1)].into_iter().enumerate() {
@@ -202,7 +239,7 @@ impl Build<'_> {
             if (x - c.x).abs() < 13 && (z - c.y).abs() < 13 {
                 continue;
             }
-            let top = heights.get(self.frame.column(IVec2::new(x, z))).top;
+            let top = top(IVec2::new(x, z));
             let sunk = 1 + i as i32 % 3;
             self.fill([x, top - sunk, z], [x + 4, top - sunk + 4, z + 4], self.mats.old_stone);
         }
@@ -259,8 +296,7 @@ impl Build<'_> {
     // ---- the hut ----
 
     /// A ruined hut of planks and thatch, 6 x 5 m, with a door and a chest. Returns both.
-    pub fn hut(&mut self, floor: i32, gives: Vec<String>) -> [Fixture; 2] {
-        let c = cell_of(self.plan.hut);
+    pub fn hut(&mut self, c: IVec2, floor: i32, gives: Vec<String>) -> [Fixture; 2] {
         let (x0, x1, z0, z1) = (c.x - 12, c.x + 11, c.y - 10, c.y + 9);
         let f = floor;
         let (planks, log, thatch) = (self.mats.planks, self.mats.oak_log, self.mats.thatch);
@@ -434,6 +470,11 @@ impl Build<'_> {
         let hi = [lo[0] + s.x, floor + height + 2, lo[2] + s.z];
         self.fill(lo, hi, self.mats.clay);
         self.fill([lo[0], hi[1], lo[2]], [hi[0], hi[1] + s.y, hi[2]], self.mats.sand);
+        // On a steep hill a corner of it can come near the open air.
+        let pocket = (hi[1]..hi[1] + s.y)
+            .flat_map(|y| (lo[2]..hi[2]).flat_map(move |z| (lo[0]..hi[0]).map(move |x| (x, y, z))));
+        let pocket: Vec<IVec3> = pocket.map(|(x, y, z)| self.frame.voxel(x, y, z)).collect();
+        crate::caves::firm(self.w, &pocket, self.mats.sand, self.mats.clay);
 
         // Lamps in the walls.
         let lamps = [
@@ -459,7 +500,7 @@ impl Build<'_> {
     // ---- iron ----
 
     /// Two thin seams of iron in the rock: one through the cave, one around the crag.
-    pub fn iron(&mut self, land: &Land<'_>, heights: &Heights) {
+    pub fn iron(&mut self, land: &Land<'_>, top: &dyn Fn(IVec2) -> i32) {
         let plan = self.plan;
         let (stone, dark, iron) = (self.mats.stone, self.mats.dark_stone, self.mats.iron);
         let room = cell_of(plan.cave);
@@ -468,8 +509,7 @@ impl Build<'_> {
         let reach = (plan.crag_radius * 0.8 / VOXEL_M) as i32;
         for z in crag.y - reach..crag.y + reach {
             for x in crag.x - reach..crag.x + reach {
-                let column = self.frame.column(IVec2::new(x, z));
-                let top = heights.get(column).top;
+                let top = top(IVec2::new(x, z));
                 let grain = value(self.seed, Vec2::new(x as f32, z as f32) / 5.0, 930);
                 if grain < 0.45 {
                     continue;

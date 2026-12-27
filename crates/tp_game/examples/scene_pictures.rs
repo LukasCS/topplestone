@@ -40,7 +40,7 @@ fn main() {
         if args.len() > 2 && !args[2..].iter().any(|a| a == scene.name()) {
             continue;
         }
-        let cfg = SimConfig { seed, size: WorldSize::Small, ..SimConfig::default() };
+        let cfg = SimConfig::island(seed, WorldSize::Small);
         let (r, mut eye, look_at) = scene.prepare(cfg, PackSet::builtin());
         let sim = &r.sim;
         while !sim.world().get(tp_core::voxel_at(eye)).is_air() {

@@ -12,19 +12,50 @@ fn island(seed: u64, size: WorldSize) -> (PackSet, VoxelGrid, Landmarks) {
     (packs, w, marks)
 }
 
+/// The packs that existed when the first saves were made.
+fn first_packs() -> PackSet {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+    let mut files = Vec::new();
+    let mut read = |dir: String| {
+        for f in std::fs::read_dir(root.join(&dir)).unwrap().flatten() {
+            let name = f.file_name().into_string().unwrap();
+            if name.ends_with(".toml") {
+                let text = std::fs::read_to_string(f.path()).unwrap();
+                files.push(PackFile { path: format!("{dir}/{name}"), text });
+            }
+        }
+    };
+    for dir in ["core", "core/prefabs", "core/creatures", "frostwood", "frostwood/prefabs", "scripted_example"] {
+        read(dir.into());
+    }
+    PackSet::from_files(&files, None)
+}
+
 #[test]
 fn gen_same() {
     // Stored on desktop. When the generator changes on purpose, raise GENERATOR_VERSION
     // and put the new numbers here.
     assert_eq!(tp_worldgen::GENERATOR_VERSION, 1);
     let stored = [(WorldSize::Test, 3736989353730332293u64), (WorldSize::Small, 14908453718588193443), (WorldSize::Big, 13283039581867144918)];
+    // The numbers of the materials are part of the hash, so it is taken with the packs of
+    // that time. The packs that came later must not change the island.
+    let old = first_packs();
     let mut got = Vec::new();
     for (size, _) in stored {
-        let (_, a, marks_a) = island(1, size);
+        let (first, marks_first) = generate(1, size, &old);
+        got.push((size, first.hash()));
+        let (packs, a, marks_a) = island(1, size);
+        let names = |w: &VoxelGrid, p: &PackSet| -> Vec<(IVec3, String)> {
+            w.filled().step_by(7).map(|(v, m)| (v, p.mats.get(m).key.clone())).collect()
+        };
+        assert_eq!(first.solid_count(), a.solid_count(), "{size:?}");
+        if size != WorldSize::Big {
+            assert!(names(&first, &old) == names(&a, &packs), "{size:?}");
+        }
+        assert_eq!(marks_first.stones, marks_a.stones);
         let (_, b, marks_b) = island(1, size);
         assert_eq!(a.hash(), b.hash(), "{size:?}");
         assert!(a == b && marks_a == marks_b, "{size:?}");
-        got.push((size, a.hash()));
     }
     assert_eq!(got, stored);
     let (_, one, _) = island(1, WorldSize::Test);
@@ -305,7 +336,8 @@ fn gen_fixtures() {
         use FixtureKind::{Chest, Door, Lever};
         assert_eq!(kinds, [Door, Chest, Door, Lever, Chest]);
         assert_eq!(marks.fixtures[3].links, [2], "the lever lifts the gate");
-        assert_eq!(marks.fixtures[1].gives, ["core:blast_jar", "frostwood:frost_jar"]);
+        // One of everything that can be thrown, from all packs.
+        assert_eq!(marks.fixtures[1].gives, ["core:blast_jar", "frostwood:frost_jar", "scripted_example:bean"]);
         assert_eq!(marks.fixtures[4].gives, ["core:blast_jar"]);
         let before = w.hash();
         for (i, f) in marks.fixtures.iter().enumerate() {

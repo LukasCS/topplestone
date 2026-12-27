@@ -30,12 +30,25 @@ impl Watcher {
 /// One number for names, sizes and times of all pack files.
 fn stamp(dir: &Path) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for (path, full) in crate::files::list(dir, &mut Vec::new()) {
-        path.hash(&mut h);
-        if let Ok(m) = std::fs::metadata(full) {
-            m.len().hash(&mut h);
-            m.modified().ok().hash(&mut h);
+    walk(dir, 0, &mut h);
+    h.finish()
+}
+
+/// All kinds of files that a pack can have: also the rules, the machines and the scripts, which
+/// this crate does not read itself.
+fn walk(dir: &Path, depth: u32, h: &mut impl Hasher) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(m) = e.metadata() else { continue };
+        if m.is_dir() && depth < 5 && !name.starts_with('.') {
+            name.hash(h);
+            walk(&e.path(), depth + 1, h);
+        } else if [".toml", ".adv", ".machine", ".wasm"].iter().any(|k| name.ends_with(k)) {
+            name.hash(h);
+            m.len().hash(h);
+            m.modified().ok().hash(h);
         }
     }
-    h.finish()
 }

@@ -180,7 +180,7 @@ fn goal_every_tower_falls() {
     // tower that lost its balance only by a hair once stood still and became ground again.
     let size = tp_sim::WorldSize::Small;
     for seed in 1..=8 {
-        let mut r = Robot::new(tp_sim::SimConfig { size, ..cfg(seed) }, tp_sim::PackSet::builtin());
+        let mut r = Robot::new(tp_sim::SimConfig::island(seed, size), tp_sim::PackSet::builtin());
         assert!(r.fell_tower(), "seed {seed}");
         let awake = r.wait_for(12.0, |r| r.saw(|e| matches!(e, Event::HeartAwake { .. })));
         assert!(awake, "seed {seed}: {:?}", r.sim.goal());
@@ -195,9 +195,10 @@ fn goal_washed_up_heart_stays_on_the_beach() {
     use tp_sim::WorldSize;
     let mut islands: Vec<_> = (20..20 + seeds).map(|s| (s, WorldSize::Test)).collect();
     islands.extend([(1, WorldSize::Small), (2, WorldSize::Small), (1, WorldSize::Big)]);
+    let all = islands.len();
     let (mut again, mut tried) = (Vec::new(), 0);
     for (seed, size) in islands {
-        let mut r = Robot::new(tp_sim::SimConfig { size, ..cfg(seed) }, tp_sim::PackSet::builtin());
+        let mut r = Robot::new(tp_sim::SimConfig::island(seed, size), tp_sim::PackSet::builtin());
         assert!(r.fell_tower(), "{seed} {size:?}");
         r.wait_for(30.0, |r| matches!(r.sim.goal().heart, HeartState::Awake { .. }) && r.sim.bodies().len() <= 1);
         let m = r.sim.landmarks().clone();
@@ -205,12 +206,21 @@ fn goal_washed_up_heart_stays_on_the_beach() {
         let washed = |e: &Event| matches!(e, Event::Message(t) if t.contains("washed up"));
         assert!(r.take_heart(), "{seed} {size:?}: {:?}", r.sim.goal());
         r.fly((m.beach + out * 6.0).with_y(m.beach.y + 4.0));
-        if r.sim.held().is_none() {
-            continue; // Something on the way knocked it out of his hands.
+        let over_the_sea = r.sim.player().pos.with_y(0.0).distance((m.beach + out * 6.0).with_y(0.0)) < 3.0;
+        if r.sim.held().is_none() || !over_the_sea {
+            continue; // Something on the way knocked it out of his hands or stopped him.
         }
         r.events.clear();
         r.act(&[Command::Drop]);
-        assert!(r.wait_for(25.0, |r| r.saw(washed)), "{seed} {size:?}");
+        assert!(
+            r.wait_for(25.0, |r| r.saw(washed)),
+            "{seed} {size:?}: {:?} {:?} beach {}, dropped at {} {:?}",
+            r.sim.goal(),
+            r.sim.heart_place(),
+            m.beach,
+            r.sim.player().pos,
+            r.events
+        );
         r.events.clear();
         r.wait(20.0);
         tried += 1;
@@ -220,6 +230,7 @@ fn goal_washed_up_heart_stays_on_the_beach() {
         let heart = r.sim.heart_place().unwrap();
         assert!(heart.distance(m.beach) < 6.0, "{seed} {size:?}: {heart} {}", m.beach);
     }
-    assert!(tried >= 4, "{tried}");
+    println!("the Heart was dropped into the sea on {tried} of {all} islands");
+    assert!(tried * 10 >= all * 9, "only {tried} of {all}");
     assert!(again.is_empty(), "of {tried} islands the Heart went back into the sea on {again:?}");
 }

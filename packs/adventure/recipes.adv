@@ -1,0 +1,329 @@
+# Stations and recipes. Materials are counted in blocks of one metre (0.5 = half a block),
+# things in pieces. "#wood" = any material of the group. No station = made in the hands.
+
+# ---- stations: boxes in voxels of 25 cm, y is up, the middle of the foot is [0, 0, 0] ----
+
+[[station]]
+key = "workbench"
+name = "Crafting table"
+boxes = [
+  { min = [-3, 3, -2], size = [6, 1, 4], mat = "core:planks" },
+  { min = [-3, 0, -2], size = [1, 3, 1], mat = "core:oak_log" },
+  { min = [2, 0, -2], size = [1, 3, 1], mat = "core:oak_log" },
+  { min = [-3, 0, 1], size = [1, 3, 1], mat = "core:oak_log" },
+  { min = [2, 0, 1], size = [1, 3, 1], mat = "core:oak_log" },
+]
+
+[[station]]
+key = "campfire"
+name = "Fire place"
+text = "Bakes food and keeps the night away."
+light = 11
+boxes = [
+  { min = [-1, 0, -2], size = [2, 1, 1], mat = "core:stone" },
+  { min = [-1, 0, 1], size = [2, 1, 1], mat = "core:stone" },
+  { min = [-2, 0, -1], size = [1, 1, 2], mat = "core:stone" },
+  { min = [1, 0, -1], size = [1, 1, 2], mat = "core:stone" },
+  { min = [-1, 0, -1], size = [2, 1, 2], mat = "core:lamp" },
+  { min = [-1, 1, -1], size = [1, 1, 1], mat = "core:oak_log" },
+  { min = [0, 1, 0], size = [1, 1, 1], mat = "core:oak_log" },
+]
+
+[[station]]
+key = "kiln"
+name = "Kiln"
+text = "For glass, bricks, copper and iron."
+light = 6
+boxes = [
+  { min = [-3, 0, -3], size = [6, 2, 6], mat = "core:clay" },
+  { min = [-3, 2, -3], size = [1, 2, 6], mat = "core:clay" },
+  { min = [2, 2, -3], size = [1, 2, 6], mat = "core:clay" },
+  { min = [-2, 2, -3], size = [4, 2, 1], mat = "core:clay" },
+  { min = [-2, 2, -2], size = [4, 1, 3], mat = "core:lamp" },
+  { min = [-3, 4, -3], size = [6, 1, 6], mat = "core:clay" },
+  { min = [-1, 5, -1], size = [2, 3, 2], mat = "core:clay" },
+]
+
+[[station]]
+key = "bed"
+name = "Bed"
+text = "Sleep through the night. You wake up here when you faint."
+bed = true
+boxes = [
+  { min = [-2, 0, -4], size = [4, 1, 8], mat = "core:planks" },
+  { min = [-2, 1, -4], size = [4, 1, 6], mat = "core:thatch" },
+  { min = [-2, 1, 2], size = [4, 1, 2], mat = "core:wool_white" },
+]
+
+[[station]]
+key = "chest"
+name = "Chest"
+slots = 32
+boxes = [
+  { min = [-2, 0, -1], size = [4, 2, 3], mat = "core:planks" },
+  { min = [-2, 2, -1], size = [4, 1, 3], mat = "core:oak_log" },
+  { min = [0, 1, 2], size = [1, 1, 1], mat = "core:copper" },
+]
+
+# ---- in the hands ----
+
+[[recipe]]
+key = "planks"
+makes = "core:planks"
+amount = 2
+needs = { "#logs" = 1 }
+seconds = 2
+
+[[recipe]]
+key = "thatch"
+makes = "core:thatch"
+amount = 1
+needs = { "core:leaves" = 1, fibre = 1 }
+seconds = 2
+
+[[recipe]]
+key = "wood_pick"
+makes = "wood_pick"
+needs = { "#wood" = 0.75, fibre = 2 }
+seconds = 3
+
+[[recipe]]
+key = "wood_spear"
+makes = "wood_spear"
+needs = { "#wood" = 0.5, fibre = 2 }
+seconds = 3
+
+[[recipe]]
+key = "workbench"
+makes = "workbench"
+needs = { "#wood" = 1.5 }
+seconds = 4
+
+[[recipe]]
+key = "torch"
+makes = "torch"
+amount = 2
+needs = { "#wood" = 0.25, fibre = 2 }
+seconds = 2
+
+[[recipe]]
+key = "campfire"
+makes = "campfire"
+needs = { "#rock" = 0.5, "#wood" = 0.5 }
+seconds = 4
+
+# ---- at the crafting table ----
+
+[[recipe]]
+key = "stone_pick"
+makes = "stone_pick"
+needs = { "#rock" = 1, "#wood" = 0.5, fibre = 3 }
+station = "workbench"
+seconds = 5
+
+[[recipe]]
+key = "stone_axe"
+makes = "stone_axe"
+needs = { "#rock" = 1, "#wood" = 0.5, fibre = 3 }
+station = "workbench"
+seconds = 5
+
+[[recipe]]
+key = "stone_spade"
+makes = "stone_spade"
+needs = { "#rock" = 0.75, "#wood" = 0.5, fibre = 3 }
+station = "workbench"
+seconds = 5
+
+[[recipe]]
+key = "stone_hammer"
+makes = "stone_hammer"
+needs = { "#rock" = 2.5, "#wood" = 1, fibre = 6 }
+station = "workbench"
+seconds = 7
+
+[[recipe]]
+key = "sling"
+makes = "sling"
+needs = { fibre = 12, "#wood" = 0.25 }
+station = "workbench"
+seconds = 4
+
+[[recipe]]
+key = "wooden_shield"
+makes = "wooden_shield"
+needs = { "core:planks" = 2, fibre = 4 }
+station = "workbench"
+seconds = 5
+
+[[recipe]]
+key = "bed"
+makes = "bed"
+needs = { "core:planks" = 1, "core:thatch" = 1.5, fibre = 6 }
+station = "workbench"
+seconds = 6
+
+[[recipe]]
+key = "chest"
+makes = "chest"
+needs = { "core:planks" = 2, fibre = 2 }
+station = "workbench"
+seconds = 5
+
+[[recipe]]
+key = "kiln"
+makes = "kiln"
+needs = { "core:clay" = 3, "#rock" = 2 }
+station = "workbench"
+seconds = 8
+
+[[recipe]]
+key = "wool"
+makes = "core:wool_white"
+amount = 0.5
+needs = { fibre = 4 }
+station = "workbench"
+seconds = 3
+
+[[recipe]]
+key = "harness"
+makes = "harness"
+needs = { fibre = 10, "core:copper" = 0.25 }
+station = "workbench"
+seconds = 6
+
+[[recipe]]
+key = "cart"
+makes = "cart"
+needs = { "core:planks" = 6, "#logs" = 2, "core:copper" = 0.5, fibre = 6 }
+station = "workbench"
+seconds = 12
+
+# ---- at the fire ----
+
+[[recipe]]
+key = "baked_root"
+makes = "baked_root"
+needs = { root = 1 }
+station = "campfire"
+seconds = 4
+
+[[recipe]]
+key = "sky_omelette"
+makes = "sky_omelette"
+needs = { egg = 1, root = 1 }
+station = "campfire"
+seconds = 6
+
+[[recipe]]
+key = "stew"
+makes = "stew"
+needs = { root = 2, berry = 3 }
+station = "campfire"
+seconds = 8
+
+[[recipe]]
+key = "charcoal"
+makes = "core:charcoal"
+amount = 1
+needs = { "#logs" = 1 }
+station = "campfire"
+seconds = 4
+
+# ---- at the kiln ----
+
+[[recipe]]
+key = "brick"
+makes = "core:brick"
+amount = 2
+needs = { "core:clay" = 2, "core:charcoal" = 0.25 }
+station = "kiln"
+seconds = 5
+
+[[recipe]]
+key = "glass"
+makes = "core:glass"
+amount = 2
+needs = { "core:sand" = 2, "core:charcoal" = 0.25 }
+station = "kiln"
+seconds = 5
+
+[[recipe]]
+key = "lamp"
+makes = "core:lamp"
+amount = 0.25
+needs = { "core:glass" = 0.25, "core:charcoal" = 0.25 }
+station = "kiln"
+seconds = 4
+
+[[recipe]]
+key = "bright_lamp"
+makes = "core:lamp"
+amount = 2
+needs = { "core:glass" = 1, gloamstone = 1 }
+station = "kiln"
+seconds = 5
+
+[[recipe]]
+key = "copper_pick"
+makes = "copper_pick"
+needs = { "core:copper" = 1, "#wood" = 0.5, "core:charcoal" = 1 }
+station = "kiln"
+seconds = 8
+
+[[recipe]]
+key = "copper_axe"
+makes = "copper_axe"
+needs = { "core:copper" = 1, "#wood" = 0.5, "core:charcoal" = 1 }
+station = "kiln"
+seconds = 8
+
+[[recipe]]
+key = "copper_spear"
+makes = "copper_spear"
+needs = { "core:copper" = 0.75, "#wood" = 0.75, "core:charcoal" = 1 }
+station = "kiln"
+seconds = 8
+
+[[recipe]]
+key = "copper_shield"
+makes = "copper_shield"
+needs = { "core:copper" = 1, "core:planks" = 1, "core:charcoal" = 1 }
+station = "kiln"
+seconds = 8
+
+[[recipe]]
+key = "iron_pick"
+makes = "iron_pick"
+needs = { "core:iron" = 1, "#wood" = 0.5, "core:charcoal" = 2 }
+station = "kiln"
+seconds = 12
+
+[[recipe]]
+key = "iron_axe"
+makes = "iron_axe"
+needs = { "core:iron" = 1, "#wood" = 0.5, "core:charcoal" = 2 }
+station = "kiln"
+seconds = 12
+
+[[recipe]]
+key = "iron_spade"
+makes = "iron_spade"
+needs = { "core:iron" = 0.75, "#wood" = 0.5, "core:charcoal" = 2 }
+station = "kiln"
+seconds = 12
+
+[[recipe]]
+key = "iron_hammer"
+makes = "iron_hammer"
+needs = { "core:iron" = 2, "#wood" = 1, "core:charcoal" = 3 }
+station = "kiln"
+seconds = 15
+
+[[recipe]]
+key = "blast_jar"
+makes = "blast_jar"
+amount = 2
+needs = { "core:clay" = 0.5, "core:charcoal" = 1, gloamstone = 1 }
+station = "kiln"
+seconds = 6

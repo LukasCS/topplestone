@@ -11,6 +11,9 @@ it does, a mod can do. `frostwood` is a complete example to copy.
 | `prefabs/*.toml` | one shape per file, made of boxes, balls, cylinders and cones |
 | `world.toml` | `[[scatter]]` entries: what is spread over a new island |
 | `creatures/*.toml` | one creature per file: body parts and behaviour numbers |
+| `machines/*.machine` | parts, ropes and wires of a prefab, so that it moves. Examples: `contraptions/` |
+| `*.adv` | tools, food, recipes, stations and creatures of the adventure. See `adventure/README.md` |
+| `script.wasm` | a small program that reacts to the game. See below |
 
 ## Names
 
@@ -30,7 +33,12 @@ A mistake never stops the game. The broken entry is skipped and the message name
 and reason. On desktop the game reloads changed files by itself. Changed materials work at
 once; changed shapes and `world.toml` count for the next new world.
 
-Packs cannot run code, open files or use the network.
+## Scripts
+
+A pack can bring a script. It hears what happens in the game and changes the world, but it cannot open files or use
+the network, and the game stops it when it takes too much time. A script can be switched off on the page "Mods" of
+the game. How to write one: `MODDING.md` beside the game (also in the first folder of the source). `scripted_example` is a
+complete example.
 
 ## Fields
 

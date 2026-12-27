@@ -1,0 +1,19 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [0, 0, 0]
+
+[[box]]
+min = [0, 0, 0]
+size = [2, 6, 2]
+mat = "coral_violet"
+[[box]]
+min = [2, 0, 1]
+size = [2, 4, 2]
+mat = "coral_violet"
+[[box]]
+min = [-2, 0, -1]
+size = [2, 3, 2]
+mat = "coral_violet"
+[[box]]
+min = [0, 0, 2]
+size = [2, 3, 2]
+mat = "coral_violet"

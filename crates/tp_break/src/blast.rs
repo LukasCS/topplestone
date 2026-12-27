@@ -1,5 +1,7 @@
 use glam::{IVec3, Vec3};
-use tp_core::{Blast, Change, Crush, Mat, MatTable, NEVER_BREAKS, VoxelGrid, voxel_at, voxel_center};
+use tp_core::{
+    Blast, Change, Crush, Mat, MatTable, NEVER_BREAKS, VoxelGrid, WorldShape, voxel_at, voxel_center,
+};
 
 /// Larger blasts are cut down to this, so that a mistake in a pack cannot freeze the game.
 pub const MAX_BLAST_M: f32 = 16.0;
@@ -7,6 +9,15 @@ pub const MAX_BLAST_M: f32 = 16.0;
 /// Calls `f` for every voxel that is not air and whose middle is closer than `radius` metres.
 fn ball(g: &VoxelGrid, at: Vec3, radius: f32, mut f: impl FnMut(IVec3, Mat, f32)) {
     if !(radius > 0.0 && at.is_finite()) {
+        return;
+    }
+    if g.info().shape != WorldShape::Flat {
+        for (v, distance) in g.ball(at, radius) {
+            let m = g.get(v);
+            if !m.is_air() {
+                f(v, m, distance);
+            }
+        }
         return;
     }
     let lo = voxel_at(at - radius).max(IVec3::ZERO);

@@ -37,7 +37,7 @@ fn with(files: &[(&str, &str)]) -> PackSet {
 fn data_core() {
     let set = PackSet::builtin();
     assert_eq!(set.problems, [], "the packs of the game have no mistakes");
-    assert_eq!(set.packs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["core", "frostwood"]);
+    assert_eq!(set.packs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["core", "climates", "contraptions", "frostwood", "scripted_example"]);
 
     // Everything of design chapter 8, with the same values as the test materials.
     let test = testkit::materials();

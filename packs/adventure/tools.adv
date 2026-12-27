@@ -1,0 +1,240 @@
+# Tools and weapons.
+# power  : a voxel breaks when the powers of the last blows on one place are above its toughness
+#          (dirt 10, wood 30, stone 60, copper 90, iron 120)
+# radius : metres of the ball that one blow bites
+# rate   : blows per second        uses : blows until it is blunt (a blunt tool is weak, not lost)
+# hurt   : damage to creatures     push : how far they fly
+# The free building mode uses a pick with power 30, radius 0.5 and rate 4: the copper pick.
+
+[[tool]]
+key = "hand"
+name = "Hand"
+kind = "hand"
+power = 5
+radius = 0.3
+rate = 3
+reach = 4
+uses = 0
+hurt = 3
+push = 2
+
+# ---- wood ----
+
+[[tool]]
+key = "wood_pick"
+name = "Wooden pick"
+kind = "pick"
+tier = 1
+power = 13
+radius = 0.32
+rate = 3
+uses = 220
+good_on = ["#hard"]
+hurt = 4
+push = 2
+repair = { "#wood" = 0.4 }
+
+[[tool]]
+key = "wood_spear"
+name = "Wooden spear"
+text = "Long reach. The right button throws it."
+kind = "spear"
+tier = 1
+power = 8
+radius = 0.2
+rate = 1.6
+reach = 5.5
+uses = 90
+hurt = 13
+push = 4
+shot = { ammo = "wood_spear", speed = 24 }
+repair = { "#wood" = 0.4 }
+
+# ---- stone ----
+
+[[tool]]
+key = "stone_pick"
+name = "Stone pick"
+kind = "pick"
+tier = 2
+power = 21
+radius = 0.4
+rate = 3.4
+uses = 450
+good_on = ["#hard"]
+hurt = 5
+push = 2
+repair = { "#rock" = 0.5 }
+improve = { "#rock" = 1.0, fibre = 6 }
+
+[[tool]]
+key = "stone_axe"
+name = "Stone axe"
+kind = "axe"
+tier = 2
+power = 20
+radius = 0.45
+rate = 3
+uses = 450
+good_on = ["#timber"]
+hurt = 9
+push = 3
+repair = { "#rock" = 0.5 }
+improve = { "#rock" = 1.0, fibre = 6 }
+
+[[tool]]
+key = "stone_spade"
+name = "Stone spade"
+kind = "spade"
+tier = 2
+power = 14
+radius = 0.6
+rate = 3
+uses = 450
+good_on = ["#loose"]
+hurt = 5
+push = 3
+repair = { "#rock" = 0.5 }
+improve = { "#rock" = 1.0, fibre = 6 }
+
+[[tool]]
+key = "stone_hammer"
+name = "Stone hammer"
+text = "Slow and heavy. Breaks shells and walls."
+kind = "hammer"
+tier = 2
+power = 55
+radius = 0.6
+rate = 1.1
+reach = 4
+uses = 160
+hurt = 24
+push = 8
+repair = { "#rock" = 0.8 }
+improve = { "#rock" = 1.5, fibre = 8 }
+
+[[tool]]
+key = "sling"
+name = "Sling"
+text = "Throws pieces of stone."
+kind = "sling"
+tier = 2
+power = 12
+radius = 0.2
+rate = 1.4
+uses = 200
+hurt = 12
+push = 3
+shot = { ammo = "core:stone", amount = 2, speed = 32 }
+repair = { fibre = 6 }
+
+# ---- copper ----
+
+[[tool]]
+key = "copper_pick"
+name = "Copper pick"
+kind = "pick"
+tier = 3
+power = 30
+radius = 0.5
+rate = 4
+uses = 1000
+good_on = ["#hard"]
+hurt = 6
+push = 2
+repair = { "core:copper" = 0.25 }
+improve = { "core:copper" = 0.6, gloamstone = 1 }
+
+[[tool]]
+key = "copper_axe"
+name = "Copper axe"
+kind = "axe"
+tier = 3
+power = 30
+radius = 0.55
+rate = 3.4
+uses = 1000
+good_on = ["#timber"]
+hurt = 13
+push = 3
+repair = { "core:copper" = 0.25 }
+improve = { "core:copper" = 0.6, gloamstone = 1 }
+
+[[tool]]
+key = "copper_spear"
+name = "Copper spear"
+kind = "spear"
+tier = 3
+power = 14
+radius = 0.25
+rate = 1.8
+reach = 5.5
+uses = 320
+hurt = 24
+push = 5
+shot = { ammo = "copper_spear", speed = 30 }
+repair = { "core:copper" = 0.25 }
+improve = { "core:copper" = 0.6, gloamstone = 1 }
+
+# ---- iron ----
+
+[[tool]]
+key = "iron_pick"
+name = "Iron pick"
+kind = "pick"
+tier = 4
+power = 46
+radius = 0.62
+rate = 4
+uses = 2600
+good_on = ["#hard"]
+hurt = 8
+push = 2
+repair = { "core:iron" = 0.25 }
+improve = { "core:iron" = 0.6, gloamstone = 2 }
+
+[[tool]]
+key = "iron_axe"
+name = "Iron axe"
+kind = "axe"
+tier = 4
+power = 46
+radius = 0.7
+rate = 3.4
+uses = 2600
+good_on = ["#timber"]
+hurt = 18
+push = 4
+repair = { "core:iron" = 0.25 }
+improve = { "core:iron" = 0.6, gloamstone = 2 }
+
+[[tool]]
+key = "iron_spade"
+name = "Iron spade"
+kind = "spade"
+tier = 4
+power = 30
+radius = 0.95
+rate = 3
+uses = 2600
+good_on = ["#loose"]
+hurt = 8
+push = 4
+repair = { "core:iron" = 0.25 }
+improve = { "core:iron" = 0.6, gloamstone = 2 }
+
+[[tool]]
+key = "iron_hammer"
+name = "Iron hammer"
+text = "One blow goes through a wall of stone."
+kind = "hammer"
+tier = 4
+power = 130
+radius = 0.8
+rate = 1.1
+reach = 4
+uses = 700
+hurt = 48
+push = 11
+repair = { "core:iron" = 0.4 }
+improve = { "core:iron" = 1.0, gloamstone = 3 }

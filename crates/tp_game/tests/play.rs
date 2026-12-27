@@ -15,7 +15,7 @@ use tp_game::sounds::Cues;
 use tp_game::view::{Eye, View};
 use tp_game::{Flow, Game, GamePlugin, Page, fingers};
 use tp_render::{Crumbs, VoxelScene};
-use tp_sim::{Command, Event, HeartState, Sim, WorldSize};
+use tp_sim::{Command, Event, HeartState, Sim, WorldKind, WorldSize};
 
 struct Player {
     app: App,
@@ -25,6 +25,10 @@ struct Player {
 
 impl Player {
     fn new(fps: f32, places: Option<Places>) -> Player {
+        Player::in_world(fps, places, WorldKind::Island(WorldSize::Small))
+    }
+
+    fn in_world(fps: f32, places: Option<Places>, world: WorldKind) -> Player {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, InputPlugin, AssetPlugin::default()))
             .init_asset::<Image>()
@@ -32,7 +36,7 @@ impl Player {
             // What `VoxelRenderPlugin` brings, without the part that draws.
             .init_resource::<VoxelScene>()
             .init_resource::<Crumbs>()
-            .add_plugins(GamePlugin { seed: Some(1), size: Some(WorldSize::Small), places })
+            .add_plugins(GamePlugin { seed: Some(1), world: Some(world), places, veil: false })
             .add_systems(Startup, |mut c: Commands| {
                 c.spawn(Eye);
             });
@@ -344,7 +348,7 @@ fn game_takes_the_material_and_picks_tools() {
     assert_eq!(p.hands().tool, Tool::Pick);
     fingers::wheel(p.w(), 2.0);
     p.turns(2);
-    assert_eq!(p.hands().tool, Tool::Bucket, "goes around");
+    assert_eq!(p.hands().tool, Tool::Machines, "goes around");
     // Grass can be built with, so it can be taken from the ground.
     let floor = p.at_the_hearth();
     p.look(floor + Vec3::new(3.0, 0.0, 0.0));
@@ -372,7 +376,7 @@ fn game_opens_the_door_and_the_chest() {
     let out = (door - hut).with_y(0.0).normalize();
     p.stand(door + out * 3.0 - Vec3::Y, door);
     p.turns(3);
-    assert_eq!(p.hands().prompt, Some("E  Open the door"));
+    assert_eq!(p.hands().prompt.as_deref(), Some("E  Open the door"));
     p.tap(KeyCode::KeyE);
     p.turns(3);
     assert!(p.sim().fixtures()[0].open);
@@ -381,7 +385,7 @@ fn game_opens_the_door_and_the_chest() {
     let chest = doors[1].1;
     p.stand(chest + Vec3::Y * 1.0 + (hut - chest).with_y(0.0).normalize() * 1.2 - Vec3::Y * 0.9, chest);
     p.turns(3);
-    if p.hands().prompt == Some("E  Open the chest") {
+    if p.hands().prompt.as_deref() == Some("E  Open the chest") {
         p.tap(KeyCode::KeyE);
         p.turns(3);
         assert!(p.sim().fixtures()[1].open);
@@ -428,6 +432,57 @@ fn game_throws_jars_lights_fire_and_fills_the_bucket() {
     p.click(MouseButton::Right);
     assert_eq!(p.w().resource::<tp_game::feed::Feed>().lamps().count(), lamps + 1);
     assert!(p.w().resource::<Cues>().asked > 5);
+}
+
+/// A fire place lights the ground around it, wherever its voxels lie in the bricks of the world
+/// and wherever its logs and stones stand. The same rule as in the shader: what is nearer than
+/// 0.7 voxels to the lamp, or shines itself, throws no shadow.
+#[test]
+fn game_fire_place_lights_the_ground() {
+    use tp_sim::{LifeCommand, Mode, PlanetSize};
+    for world in [WorldKind::Island(WorldSize::Small), WorldKind::Planet(PlanetSize::Test)] {
+        let mut p = Player::in_world(60.0, None, world);
+        fingers::start(p.w());
+        p.turns(10);
+        p.w().resource_mut::<Game>().send(Command::SetMode { mode: Mode::Adventure });
+        p.turns(3);
+        p.w().resource_mut::<Game>().sim.put_into_bag("adventure:campfire", 24);
+        let hearth = p.sim().landmarks().hearth;
+        let up = p.sim().world().info().up_at(hearth);
+        let [a, b] = tp_core::sides_of(up);
+        let mut fires = 0;
+        for n in 0..24 {
+            let turn = n as f32 * 0.55;
+            let at = hearth + (a * turn.cos() + b * turn.sin()) * (4.0 + (n % 3) as f32 * 1.4);
+            p.w().resource_mut::<Game>().send(Command::Teleport { feet: at + up * 1.5 });
+            p.turns(2);
+            let before: Vec<Vec3> = p.w().resource::<tp_game::feed::Feed>().lamps().map(|l| l.at).collect();
+            p.w().resource_mut::<Game>().send(Command::Life(LifeCommand::SetUp { station: "adventure:campfire".into(), at }));
+            p.turns(3);
+            let new: Vec<Vec3> = p.w().resource::<tp_game::feed::Feed>().lamps().map(|l| l.at).filter(|l| !before.contains(l)).collect();
+            if new.is_empty() {
+                continue;
+            }
+            fires += 1;
+            let sim = p.sim();
+            let (w, t) = (sim.world(), sim.mats());
+            let mut lit = 0;
+            for k in 0..64 {
+                let turn = k as f32 * std::f32::consts::TAU / 16.0;
+                let q = at + (a * turn.cos() + b * turn.sin()) * (1.2 + (k / 16) as f32 * 0.6) + up * 2.0;
+                let ground = q - up * (w.raycast(t, q, -up, 5.0).unwrap().distance - 0.02);
+                let sees = |l: &Vec3| {
+                    let to = *l - ground;
+                    let far = to.length() - 0.7 * tp_core::VOXEL_M;
+                    w.raycast(t, ground, to.normalize(), far).is_none_or(|h| h.distance >= far || t.get(h.mat).glow > 0.0)
+                };
+                lit += new.iter().any(sees) as u32;
+            }
+            println!("fire {n}: {} lamps, {lit} of 64 places are lit", new.len());
+            assert!(lit >= 40, "fire {n}: {lit} of 64, lamps {new:?}");
+        }
+        assert!(fires >= 6, "{fires}");
+    }
 }
 
 #[test]
@@ -494,7 +549,7 @@ fn game_saves_loads_and_saves_at_the_end() {
     p.click(MouseButton::Right);
     assert!(!p.sim().world().get(v).is_air());
     p.tap(KeyCode::F5);
-    assert_eq!(places.islands().len(), 1);
+    assert_eq!(places.saved().len(), 1);
     // Take it away again and load.
     p.hold(KeyCode::ControlLeft, true);
     p.tap(KeyCode::KeyZ);
@@ -517,11 +572,103 @@ fn game_saves_loads_and_saves_at_the_end() {
     p.turns(2);
     let mut q = Player::new(60.0, Some(places.clone()));
     assert_eq!(q.w().resource::<Settings>().volume, 0.25);
-    let island = places.islands().remove(0).1;
+    let island = places.saved().remove(0).1;
     q.w().resource_mut::<Flow>().start(tp_game::flow::Job::Load { dir: island });
     q.turns(6);
     assert_eq!(q.page(), Page::Play);
     assert!(!q.sim().world().get(v).is_air(), "the last block is back after a restart");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The round planet by keys and mouse: walking, digging, building, a machine, the adventure
+/// with a tool out of the bag, saving and loading.
+#[test]
+fn game_plays_on_the_planet() {
+    use tp_sim::{LifeCommand, Mode, PlanetSize};
+    let dir = folder("planet");
+    let places = Places::at(&dir);
+    let world = WorldKind::Planet(PlanetSize::Test);
+    let mut p = Player::in_world(60.0, Some(places.clone()), world);
+    fingers::start(p.w());
+    p.turns(30);
+    assert!(p.sim().world().info().is_planet());
+
+    // Forward along the ground: the way bends, the height stays.
+    p.hands().flying = false;
+    p.wait(0.5);
+    let from = p.sim().player().pos;
+    p.hold(KeyCode::KeyW, true);
+    p.wait(2.0);
+    p.hold(KeyCode::KeyW, false);
+    p.wait(0.5);
+    let to = p.sim().player().pos;
+    assert!(to.distance(from) > 4.0, "{} m", to.distance(from));
+    assert!(p.sim().player().on_ground);
+
+    // A block in front of the feet, and away again.
+    let (feet, up) = (p.sim().player().pos, p.sim().player().up);
+    let ahead = tp_sim::tp_adventure::level(to - from, up).normalize();
+    p.look(feet + ahead * 3.0 - up * 0.2);
+    p.tap(KeyCode::Digit3);
+    p.wait(0.3);
+    let solid = p.solid();
+    p.click(MouseButton::Right);
+    // On uneven ground a part of the block is ground already.
+    let put = p.solid() - solid;
+    assert!(put >= 16 && put <= 64, "{put} voxels");
+    p.tap(KeyCode::Digit2);
+    p.wait(0.3);
+    p.click(MouseButton::Left);
+    assert!(p.solid() < solid + put, "the pick bites");
+
+    // The adventure: what lies in the bag is what the keys choose.
+    p.w().resource_mut::<Game>().send(Command::SetMode { mode: Mode::Adventure });
+    p.turns(3);
+    {
+        let sim = &mut p.w().resource_mut::<Game>().sim;
+        for (key, n) in [("adventure:stone_pick", 1), ("core:planks", 640), ("adventure:campfire", 1)] {
+            sim.put_into_bag(key, n);
+        }
+    }
+    p.turns(3);
+    let keys = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+    let key_of = |p: &Player, thing: &str| {
+        let bag = &p.sim().adventure().bag;
+        keys[bag.slots.iter().position(|s| s.as_ref().is_some_and(|s| s.key == thing)).unwrap()]
+    };
+    p.tap(key_of(&p, "core:planks"));
+    p.wait(0.3);
+    let had = p.sim().adventure().bag.count(&p.sim().rules().clone(), "core:planks");
+    p.look(feet + ahead * 4.0 - up * 0.2);
+    p.wait(0.2);
+    let solid = p.solid();
+    p.click(MouseButton::Right);
+    let put = (p.solid() - solid) as u32;
+    assert!(put >= 8, "{put} voxels");
+    let has = p.sim().adventure().bag.count(&p.sim().rules().clone(), "core:planks");
+    assert_eq!(has + put, had, "a block costs what it is made of");
+    p.tap(key_of(&p, "adventure:campfire"));
+    let side = ahead.cross(up);
+    p.look(feet + ahead * 2.5 + side * 2.0 - up * 0.2);
+    p.wait(0.3);
+    p.click(MouseButton::Right);
+    assert_eq!(p.sim().adventure().stations.len(), 1, "{:?}", p.w().resource::<Juice>().said);
+    p.w().resource_mut::<Game>().send(Command::Life(LifeCommand::Torch));
+
+    p.wait(1.0);
+    p.tap(KeyCode::F5);
+    assert_eq!(places.saved().len(), 1, "{:?}", p.w().resource::<Juice>().said);
+    let place = p.sim().player().pos;
+    let bag = p.sim().adventure().bag.clone();
+    let mut q = Player::new(60.0, Some(places.clone()));
+    let world = places.saved().remove(0).1;
+    q.w().resource_mut::<Flow>().start(tp_game::flow::Job::Load { dir: world });
+    q.turns(6);
+    assert_eq!(q.page(), Page::Play);
+    assert!(q.sim().world().info().is_planet());
+    assert_eq!(q.sim().mode(), Mode::Adventure);
+    assert_eq!(q.sim().adventure().bag, bag);
+    assert!(q.sim().player().pos.distance(place) < 0.5);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -531,10 +678,10 @@ fn game_saves_by_itself_and_survives_a_broken_save() {
     let places = Places::at(&dir);
     let mut p = Player::new(20.0, Some(places.clone()));
     p.wait(125.0);
-    assert!(places.islands().is_empty(), "the island behind the title is not saved");
+    assert!(places.saved().is_empty(), "the island behind the title is not saved");
     fingers::start(p.w());
     p.wait(125.0);
-    let island = places.islands().first().expect("saved after two minutes").1.clone();
+    let island = places.saved().first().expect("saved after two minutes").1.clone();
     for f in std::fs::read_dir(&island).unwrap().flatten() {
         std::fs::write(f.path(), b"rubbish").unwrap();
     }

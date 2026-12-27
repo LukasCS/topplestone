@@ -1,0 +1,65 @@
+# Creatures: numbers and behaviour. Their voxels are in bodies/ under the same name.
+
+[[beast]]
+key = "crownwing"
+name = "Crownwing"
+text = "Nests on the highest thing you built. Each morning an egg lies there."
+behaviour = "nester"
+width = 0.7
+height = 0.8
+speed = 1.0
+run_speed = 6.5         # flying
+health = 20
+min_height = 6          # metres above the land around
+nest = "core:thatch"
+gift = "egg"
+
+[[beast]]
+key = "ambleknoll"
+name = "Ambleknoll"
+text = "A hill that walks. Climb it, ride it, build on it. It goes around houses."
+behaviour = "hill"
+width = 7
+height = 6
+speed = 0.45
+health = 1000
+
+[[beast]]
+key = "gloamer"
+name = "Gloamer"
+text = "Comes at night. Light holds it back, and too much light turns it to stone."
+behaviour = "night"
+width = 0.9
+height = 1.9
+speed = 2.2
+run_speed = 5.2         # the player walks 4.5 and runs 7
+health = 60
+hurt = 20
+steady = 0.6            # share of a push that it does not feel
+blow_power = 32         # breaks glass, wood and earth, but not stone
+blow_radius = 0.6
+fears_light = 0.3
+stone_seconds = 4
+drops = { gloamstone = 1, "core:dark_stone" = 0.5 }
+
+# The Tumbleback of the base game (packs/core/creatures/tumbleback.toml). Only what taming
+# needs stands here; its wild life is unchanged.
+[[beast]]
+key = "tumbleback"
+name = "Tumbleback"
+text = "Feed it berries until it trusts you. It follows, pulls carts and still hates red wool."
+behaviour = "hauler"
+width = 1.1
+height = 1.2
+speed = 1.0
+run_speed = 5.0
+likes = ["berry", "baked_root"]
+trust_per_food = 0.25
+strength = 2500         # kilograms at which it is half as fast
+
+# ---- damage by other things ----
+
+[[harm]]
+key = "tumbleback_ram"
+hurt = 22
+push = 9

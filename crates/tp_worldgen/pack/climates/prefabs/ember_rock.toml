@@ -1,0 +1,19 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [0, 2, 0]
+
+[[ball]]
+center = [0, 1, 0]
+radius = 3.6
+mat = "basalt"
+[[ball]]
+center = [0, 1, 0]
+radius = 2.4
+mat = "ember"
+[[box]]
+min = [-3, 2, 0]
+size = [7, 1, 1]
+mat = "ember"
+[[box]]
+min = [0, 1, -3]
+size = [1, 1, 7]
+mat = "ember"

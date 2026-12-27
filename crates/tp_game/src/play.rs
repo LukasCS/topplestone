@@ -4,7 +4,7 @@
 //! is taken early, and the clock is allowed to run up to one step ahead.
 
 use crate::feed::Feed;
-use crate::{Flow, Page, Part};
+use crate::{Flow, Part};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use tp_render::VoxelScene;
@@ -123,7 +123,7 @@ fn advance(
     let Some(mut game) = game else { return };
     game.events.clear();
     // Behind the title the creatures walk about. A pause really stops everything.
-    let runs = matches!(flow.page, Page::Play | Page::Pick) || !game.started;
+    let runs = flow.page.runs() || !game.started;
     if runs {
         game.advance(time.delta_secs(), &mut feed, &mut scene);
     }

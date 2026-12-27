@@ -1,0 +1,219 @@
+# Ground, plants and stones of the six climates. The generator of the planet looks for these
+# names. Where one is missing it takes a material of the base game instead.
+
+[[material]]
+key = "lush_grass"
+color_a = "#4f9a3c"
+color_b = "#418530"
+density = 1500
+toughness = 10
+reach = 2
+grip = 4
+sound = "soft"
+
+[[material]]
+key = "snow"
+color_a = "#eef4fa"
+color_b = "#dfe9f4"
+density = 500
+toughness = 6
+reach = 2
+grip = 4
+sound = "soft"
+
+[[material]]
+key = "red_rock"
+color_a = "#b4694a"
+color_b = "#a35b3f"
+density = 2300
+toughness = 50
+reach = 6
+grip = 4
+sound = "stone"
+
+[[material]]
+key = "pale_rock"
+color_a = "#d9a878"
+color_b = "#cb9869"
+density = 2200
+toughness = 45
+reach = 6
+grip = 4
+sound = "stone"
+
+[[material]]
+key = "basalt"
+color_a = "#4a4650"
+color_b = "#3c3942"
+density = 2900
+toughness = 70
+reach = 7
+grip = 4
+sound = "stone"
+
+[[material]]
+key = "ash"
+color_a = "#77717a"
+color_b = "#69636c"
+density = 900
+toughness = 8
+reach = 2
+grip = 4
+sound = "soft"
+
+[[material]]
+key = "ember"
+color_a = "#ff7a2e"
+color_b = "#f0561c"
+density = 2600
+toughness = 45
+reach = 4
+grip = 4
+sound = "stone"
+glow = 0.85
+
+[[material]]
+key = "reef"
+color_a = "#e8c9a4"
+color_b = "#dcb98f"
+density = 1700
+toughness = 14
+reach = 3
+grip = 4
+sound = "stone"
+
+[[material]]
+key = "coral_pink"
+color_a = "#ee7fa0"
+color_b = "#d9658a"
+density = 1200
+toughness = 8
+reach = 4
+grip = 1
+sound = "stone"
+
+[[material]]
+key = "coral_gold"
+color_a = "#f2b24c"
+color_b = "#de9a38"
+density = 1200
+toughness = 8
+reach = 4
+grip = 1
+sound = "stone"
+
+[[material]]
+key = "coral_violet"
+color_a = "#9a78d6"
+color_b = "#8362c2"
+density = 1200
+toughness = 8
+reach = 4
+grip = 1
+sound = "stone"
+
+[[material]]
+key = "crystal"
+color_a = "#8fe6f0"
+color_b = "#6fd0e4"
+density = 2600
+toughness = 25
+reach = 5
+grip = 1
+sound = "glass"
+glow = 0.7
+
+[[material]]
+key = "palm_log"
+color_a = "#a98256"
+color_b = "#957046"
+density = 600
+toughness = 25
+reach = 10
+grip = 3
+sound = "wood"
+burn = { seconds = 15, catch = 0.05, leaves = "core:charcoal" }
+
+[[material]]
+key = "palm_leaves"
+color_a = "#7fb04a"
+color_b = "#6a9a3c"
+density = 90
+toughness = 3
+reach = 6
+grip = 1
+sound = "soft"
+burn = { seconds = 3, catch = 0.2 }
+
+[[material]]
+key = "giant_log"
+color_a = "#6b4a38"
+color_b = "#583b2c"
+density = 750
+toughness = 35
+reach = 10
+grip = 3
+sound = "wood"
+burn = { seconds = 30, catch = 0.03, leaves = "core:charcoal" }
+
+[[material]]
+key = "giant_leaves"
+color_a = "#2f7a3e"
+color_b = "#266834"
+density = 90
+toughness = 3
+reach = 7
+grip = 1
+sound = "soft"
+burn = { seconds = 3, catch = 0.18 }
+
+[[material]]
+key = "cactus"
+color_a = "#5f9a52"
+color_b = "#4e8644"
+density = 900
+toughness = 12
+reach = 5
+grip = 2
+sound = "soft"
+
+[[material]]
+key = "cactus_flower"
+color_a = "#f06a9a"
+color_b = "#e0558a"
+density = 200
+toughness = 3
+reach = 3
+grip = 1
+sound = "soft"
+
+[[material]]
+key = "dead_wood"
+color_a = "#8a7f78"
+color_b = "#786d66"
+density = 450
+toughness = 18
+reach = 8
+grip = 2
+sound = "wood"
+burn = { seconds = 12, catch = 0.08, leaves = "core:charcoal" }
+
+[[material]]
+key = "mushroom_stem"
+color_a = "#e9dcc4"
+color_b = "#d9cab0"
+density = 400
+toughness = 8
+reach = 5
+grip = 2
+sound = "soft"
+
+[[material]]
+key = "mushroom_cap"
+color_a = "#c2483c"
+color_b = "#ac3a30"
+density = 300
+toughness = 6
+reach = 6
+grip = 1
+sound = "soft"

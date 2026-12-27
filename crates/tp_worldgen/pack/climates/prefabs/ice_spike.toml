@@ -1,0 +1,14 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [0, 1, 0]
+
+[[cone]]
+center = [0, 0, 0]
+radius = 2.6
+height = 12
+mat = "core:ice"
+[[cone]]
+center = [3, 0, 2]
+radius = 1.8
+height = 7
+mat = "core:ice"
+only_empty = true

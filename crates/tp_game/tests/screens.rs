@@ -9,7 +9,7 @@ use tp_game::settings::{Knob, Settings};
 use tp_game::shots::{game_studio, tools_without_window};
 use tp_game::{Flow, Game, Page, fingers};
 use tp_render::shot::{Picture, Shot, Studio};
-use tp_sim::Command;
+use tp_sim::{Command, LifeCommand, Mode};
 
 struct Clicker(Studio);
 
@@ -47,7 +47,7 @@ impl Clicker {
 /// One test, because every one of them needs a graphics card of its own.
 #[test]
 fn game_screens_work_with_the_mouse() {
-    let mut c = Clicker(game_studio(1, tp_sim::WorldSize::Small));
+    let mut c = Clicker(game_studio(1, tp_sim::WorldKind::Island(tp_sim::WorldSize::Small)));
     c.turns(5);
     let title = c.picture();
     assert!(!title.report.flat);
@@ -117,6 +117,67 @@ fn game_screens_work_with_the_mouse() {
     c.click(Act::OtherIsland);
     c.turns(5);
     assert_eq!(c.page(), Page::Title);
+
+    // From the island to the round planet, and an adventure there.
+    c.click(Act::OtherWorld);
+    c.turns(6);
+    assert_eq!(c.page(), Page::Title);
+    let sim = |c: &mut Clicker, f: &mut dyn FnMut(&mut tp_sim::Sim)| {
+        f(&mut c.0.world().resource_mut::<Game>().sim);
+    };
+    sim(&mut c, &mut |s| assert!(s.world().info().is_planet()));
+    assert!(!c.picture().report.flat);
+    c.click(Act::Adventure);
+    c.turns(10);
+    assert_eq!(c.page(), Page::Play);
+    sim(&mut c, &mut |s| {
+        assert_eq!(s.mode(), Mode::Adventure);
+        s.put_into_bag("core:oak_log", 640);
+        s.put_into_bag("core:stone", 640);
+        s.put_into_bag("adventure:berry", 3);
+    });
+    // The bag: move something to an empty place, make a table.
+    let first = c.0.world().resource::<Game>().sim.adventure().bag.get(0).unwrap().key.clone();
+    c.tap(KeyCode::Tab);
+    assert_eq!(c.page(), Page::Bag);
+    c.click(Act::Slot(0));
+    c.click(Act::Slot(9));
+    sim(&mut c, &mut |s| {
+        assert!(s.adventure().bag.get(0).is_none());
+        assert_eq!(s.adventure().bag.get(9).unwrap().key, first);
+    });
+    let recipe = {
+        let g = c.0.world().resource::<Game>();
+        let r = g.sim.rules().recipes.iter().find(|r| r.makes.ends_with(":workbench")).unwrap();
+        r.key.clone()
+    };
+    c.click(Act::Life(LifeCommand::Make { recipe: recipe.clone() }));
+    sim(&mut c, &mut |s| {
+        let jobs: Vec<_> = s.adventure().workshop.jobs.iter().map(|j| j.recipe.clone()).collect();
+        assert!(jobs == [recipe.clone()], "{jobs:?}");
+    });
+    c.tap(KeyCode::Tab);
+    assert_eq!(c.page(), Page::Play);
+    // Machines: choose the cart in the list.
+    c.tap(KeyCode::Digit8);
+    assert_eq!(c.0.world().resource::<Hands>().tool, Tool::Machines);
+    c.tap(KeyCode::Tab);
+    assert_eq!(c.page(), Page::Machines);
+    c.click(Act::Work("stamp contraptions:cart".into()));
+    assert_eq!(c.page(), Page::Play);
+    assert_eq!(c.0.world().resource::<Hands>().work, "stamp contraptions:cart");
+    // Pause: switch the script of a mod off, then back to free building.
+    c.tap(KeyCode::Escape);
+    c.click(Act::Go(Page::Mods));
+    c.click(Act::Script("scripted_example".into(), false));
+    sim(&mut c, &mut |s| {
+        assert!(s.scripts().iter().all(|s| s.state == tp_sim::tp_script::ScriptState::Off));
+    });
+    c.click(Act::Script("scripted_example".into(), true));
+    c.click(Act::Back);
+    c.click(Act::Mode(Mode::Free));
+    c.turns(5);
+    sim(&mut c, &mut |s| assert_eq!(s.mode(), Mode::Free));
     drop(c);
 
     // The picture tool: right pictures, and errors for what it does not know.

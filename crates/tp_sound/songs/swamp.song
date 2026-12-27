@@ -1,0 +1,59 @@
+-- Warm mud, slow water, and somebody who hums while he waits for fish.
+song   Warm Water
+when   day swamp
+tempo  176
+beats  6
+end    slow
+
+part tune    = ocarina/horn, loud 0.60, side 0.15, layer tune, room 0.45
+part kalimba = kalimba, loud 0.24, side -0.25, from E3, room 0.3
+part bass    = pulse, loud 0.32, from E2, room 0.1
+part wood    = clack, loud 0.39, side 0.45, room 0.4
+part frame   = frame, loud 0.28, side -0.1, room 0.3
+part stones  = stones, loud 0.21, side 0.5, layer glow, room 0.5
+part shaker  = shaker, loud 0.35, side -0.5, layer glow, room 0.3
+part pad     = strings, loud 0.099, from B3, hearts 2, room 0.6
+part drum  = drum, loud 1.28, from C2, layer drums, room 0.4
+part low   = cello, loud 0.56, from E2, layer drums
+part brass = horn, loud 0.47, side 0.2, from E3, layer power, room 0.5
+
+section Intro
+chords | Em7 | A |
+kalimba | 1 3 4 . 5 3 | 1 3 4 . 3 . |
+wood   | . . . x . . | x? . x . . . |
+
+section A
+chords | Em7 | A | Em7 | A | G | D | A | Em7 |
+tune   | B4:3 G4:2 A4 | _:4 . E4 | G4:2 A4 B4:2 D5 | C#5:5 . | B4:3 D5:2 B4 | A4:4 F#4:2 | E4:2 A4 C#5:2 A4 | B4:6 |
+kalimba | 1 3 4 . 5 3 | 1 3 4 . 3 . |
+bass   | b:3 . . b? | b:3 b:3 |
+wood   | . . . x . . | x? . x . . . |
+frame  | x . . x? . x? |
+stones | .:6 | . . . E5 A5 . | .:6 | . . . . E5 . | .:6 | .:6 | .:6 | . . . B4 E5 . |
+shaker | . x? x . x? x |
+pad    | *:6 |
+drum   | x! . . x . x | x . x x . . |
+low    | b:6 |
+brass  | 1+3:6 |
+
+section B
+chords | C | G | D | Em7 | C | G | Bm7 | Bm7 |
+tune   | G4:3 C5:3 | B4:3 G4:3 | A4:2 F#4 D4:3 | E4:6 | E5:3 C5:2 E5 | D5:3 B4:3 | A4:2 B4 D5:3 | B4:6 |
+kalimba | 1 3 5 . 4 3 | 1 3 4 . 5 . |
+bass   | b:3 . . b? | b:3 b:3 |
+wood   | . . . x . . | x? . x . . . |
+frame  | x . . x? . x? |
+stones | .:6 | . . . D5 G5 . | .:6 | . . . B4 E5 . |
+shaker | . x? x . x? x |
+pad    | *:6 |
+drum   | x! . . x . x | x . x x . . |
+low    | b:6 |
+brass  | 1+3:6 |
+
+section End
+chords | A | Em7 |
+kalimba | 1 3 4 . 5 3 | 1 3 4:4 |
+tune   | A4:3 F#4:3 | E4:6 |
+bass   | b:6 | b:6 |
+
+play Intro A B A B A End

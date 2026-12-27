@@ -26,7 +26,9 @@ impl Edits {
 
     /// Writes one voxel and remembers it. Returns the old material.
     /// Places outside the world and writes that change nothing are not remembered.
+    /// On the planet the true address is remembered, also if `at` lies beside a face.
     pub fn set(&mut self, w: &mut VoxelGrid, at: IVec3, m: Mat) -> Mat {
+        let Some(at) = w.info().canon(at) else { return Mat::AIR };
         let old = w.get(at);
         if old != m
             && let Some(brick) = w.brick_index_of_voxel(at)

@@ -1,0 +1,5 @@
+id = "climates"
+name = "Climates of the round planet"
+version = "1.0.0"
+game = "0.1"
+needs = ["core"]

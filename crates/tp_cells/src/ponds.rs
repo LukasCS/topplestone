@@ -3,7 +3,7 @@
 
 use crate::Class;
 use glam::IVec3;
-use tp_core::{Brick, CHUNK_V, VoxelGrid};
+use tp_core::{Brick, CHUNK_V, VoxelGrid, WorldShape};
 
 const UNKNOWN: u8 = 0;
 const DRY: u8 = 1;
@@ -30,6 +30,18 @@ impl Ponds {
         ok.then(|| (c.x + self.size.x * (c.z + self.size.z * c.y)) as usize)
     }
 
+    /// The chunk itself and its 26 neighbours that exist.
+    fn block(w: &VoxelGrid, c: IVec3) -> impl Iterator<Item = IVec3> {
+        let shape = match w.info().shape {
+            WorldShape::Planet(p) => Some(p),
+            _ => None,
+        };
+        (0..27).map(move |n| c + crate::flow::offset(n)).filter_map(move |c| match shape {
+            Some(p) => p.canon_chunk(c).map(|c| c.0),
+            None => Some(c),
+        })
+    }
+
     fn fit(&mut self, w: &VoxelGrid) {
         if self.size != w.size_chunks() {
             let n = w.size_chunks().element_product() as usize;
@@ -44,8 +56,8 @@ impl Ponds {
         let Some(i) = self.index(c) else { return };
         if self.own[i] != WET {
             self.own[i] = WET;
-            for n in 0..27 {
-                if let Some(i) = self.index(c + crate::flow::offset(n)) {
+            for n in Ponds::block(w, c) {
+                if let Some(i) = self.index(n) {
                     self.around[i] = WET;
                 }
             }
@@ -59,7 +71,7 @@ impl Ponds {
         let c = v.div_euclid(IVec3::splat(CHUNK_V));
         let Some(i) = self.index(c) else { return false };
         if self.around[i] == UNKNOWN {
-            let wet = (0..27).any(|n| self.look(w, classes, c + crate::flow::offset(n)));
+            let wet = Ponds::block(w, c).any(|n| self.look(w, classes, n));
             self.around[i] = if wet { WET } else { DRY };
         }
         self.around[i] == WET

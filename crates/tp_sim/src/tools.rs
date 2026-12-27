@@ -3,9 +3,9 @@
 use crate::edits::olds;
 use crate::{Command, DigTool, Event, Sim, StepOut, Target};
 use glam::{IVec3, Quat, Vec3, Vec3Swizzles};
+use tp_adventure::adventure::How;
 use tp_core::{
-    BlockShape, BodyId, Change, Edits, FixtureKind, Mat, NEVER_BREAKS, VOXEL_M, leaf_bit, voxel_at,
-    voxel_center, voxel_corner,
+    BlockShape, BodyId, Change, Edits, FixtureKind, Mat, NEVER_BREAKS, VOXEL_M, WorldInfo, leaf_bit,
 };
 
 /// Tools and building work up to this far from the eye, in metres.
@@ -39,21 +39,21 @@ pub(crate) struct Tools {
 
 impl Tools {
     /// Adds a bite and returns the power of all fresh bites together.
-    fn bite(&mut self, body: Option<BodyId>, leaf: IVec3, step: u64) -> f32 {
+    pub fn bite(&mut self, body: Option<BodyId>, leaf: IVec3, step: u64, power: f32) -> f32 {
         self.damage.retain(|d| step - d.step <= DAMAGE_STEPS);
         if let Some(d) = self.damage.iter_mut().find(|d| d.body == body && d.leaf == leaf) {
-            d.power += PICK_POWER;
+            d.power += power;
             d.step = step;
             return d.power;
         }
         if self.damage.len() == MAX_DAMAGE {
             self.damage.remove(0);
         }
-        self.damage.push(Damage { body, leaf, power: PICK_POWER, step });
-        PICK_POWER
+        self.damage.push(Damage { body, leaf, power, step });
+        power
     }
 
-    fn healed(&mut self, body: Option<BodyId>, leaf: IVec3) {
+    pub fn healed(&mut self, body: Option<BodyId>, leaf: IVec3) {
         self.damage.retain(|d| d.body != body || d.leaf != leaf);
     }
 }
@@ -113,6 +113,20 @@ fn tool_cells(tool: DigTool, at: IVec3, normal: IVec3, look: Vec3, up: Vec3) -> 
     }
 }
 
+/// The point of a box of voxels that is nearest to the eye.
+fn nearest_of_box(info: &WorldInfo, eye: Vec3, lo: IVec3, hi: IVec3) -> Vec3 {
+    let at = info.address(eye);
+    let inside = |v: glam::DVec3| v.clamp(lo.as_dvec3(), hi.as_dvec3());
+    let first = info.point(inside(at));
+    // On the planet the box can be counted from another face than the eye.
+    if !info.is_planet() {
+        return first;
+    }
+    let corners = info.box_corners(lo, hi);
+    let middle = corners.iter().sum::<Vec3>() / 8.0;
+    corners.into_iter().chain([first, middle]).min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye))).unwrap_or(middle)
+}
+
 impl Sim {
     pub(crate) fn command(&mut self, c: &Command, out: &mut StepOut) {
         match c {
@@ -122,7 +136,10 @@ impl Sim {
                     self.look = dir.normalize_or(self.look);
                 }
             }
-            Command::Dig { target, normal, tool } => self.dig(*target, *normal, *tool, out),
+            Command::Dig { target, normal, tool } if self.life.is_free() => {
+                self.dig(*target, *normal, *tool, out);
+            }
+            Command::Dig { target, .. } => self.strike(*target, out),
             Command::SetVoxel { at, mat } if mat.is_air() => {
                 self.dig(Target::World(*at), IVec3::ZERO, DigTool::Chisel, out);
             }
@@ -147,6 +164,11 @@ impl Sim {
             Command::Undo => self.undo(out),
             Command::Redo => self.redo(out),
             Command::RingBell => self.ring_bell(out),
+            Command::Power { power } => self.use_power(*power, out),
+            Command::SetMode { mode } => self.set_mode(*mode, out),
+            Command::Life(c) => self.life_command(c, out),
+            Command::Machine(c) => self.machine_command(c, out),
+            Command::Script { pack, on } => self.mods.host.set_on(pack, *on),
             Command::Spawn { creature, at } => {
                 if self.packs.creature(creature).is_none() {
                     out.say(&format!("There is no creature named {creature}."));
@@ -171,6 +193,9 @@ impl Sim {
     fn dig(&mut self, target: Target, normal: IVec3, tool: DigTool, out: &mut StepOut) {
         match target {
             Target::Beast(number) => self.hit_beast(number, out),
+            Target::Critter(_) => {
+                self.strike_critter(out);
+            }
             Target::World(at) => self.dig_world(at, normal, tool, out),
             Target::Body(id, at) => self.dig_body(id, at, normal, tool, out),
         }
@@ -180,13 +205,14 @@ impl Sim {
     fn power(&mut self, tool: DigTool, body: Option<BodyId>, at: IVec3) -> f32 {
         match tool {
             DigTool::Hand => HAND_POWER,
-            DigTool::Pick | DigTool::Notch => self.tools.bite(body, at >> 2, self.steps),
+            DigTool::Pick | DigTool::Notch => self.tools.bite(body, at >> 2, self.steps, PICK_POWER),
             DigTool::Block | DigTool::Chisel => f32::MAX,
         }
     }
 
     fn dig_world(&mut self, at: IVec3, normal: IVec3, tool: DigTool, out: &mut StepOut) {
-        let place = voxel_center(at);
+        let info = *self.world.info();
+        let place = info.center(at);
         if !self.in_reach(place, out) {
             return;
         }
@@ -197,15 +223,24 @@ impl Sim {
         if !self.packs.mats.is_solid(mat) {
             return;
         }
+        if self.take_down_station(at, out) {
+            return;
+        }
         let power = self.power(tool, None, at);
-        let up = self.down(place).up();
+        let look = crate::along_grid(&info, at, self.look);
         let mut e = Edits::new();
-        for v in tool_cells(tool, at, normal, self.look, up) {
+        for v in tool_cells(tool, at, normal, look, Vec3::Y) {
             if self.packs.mats.breaks(self.world.get(v), power) {
                 e.set(&mut self.world, v, Mat::AIR);
             }
         }
-        let Some((middle, most, voxels)) = Sim::describe(olds(&e.changes)) else {
+        self.dug(e, at, mat, out);
+    }
+
+    /// The end of every blow against the world.
+    pub(crate) fn dug(&mut self, e: Edits, at: IVec3, mat: Mat, out: &mut StepOut) {
+        let place = self.world.info().center(at);
+        let Some((middle, most, voxels)) = self.describe(olds(&e.changes)) else {
             return out.small(Event::Hit { at: place, mat, energy: 0.0 });
         };
         if self.world.get(at).is_air() {
@@ -213,13 +248,13 @@ impl Sim {
         }
         out.small(Event::Broke { at: middle, mat: most, voxels });
         self.goal.toppled += voxels as u64;
+        self.collect(How::Tool, &e.changes, place);
         self.log.all(&e);
         self.remember(e);
     }
 
     fn dig_body(&mut self, id: BodyId, at: IVec3, normal: IVec3, tool: DigTool, out: &mut StepOut) {
-        let (pos, rot) = self.bodies.pose(id);
-        let place = pos + rot * voxel_center(at);
+        let place = self.body_point(id, at);
         let Some(mat) = self.bodies.piece(id).map(|p| p.grid.get(at)) else { return };
         if mat.is_air() || !self.in_reach(place, out) {
             return;
@@ -232,19 +267,27 @@ impl Sim {
             self.bodies.push(id, place, self.look * speed * self.bodies.mass(id));
         }
         let power = self.power(tool, Some(id), at);
-        let (back, up) = (rot.inverse(), self.down(place).up());
+        let (back, up) = (self.bodies.pose(id).1.inverse(), self.world.info().up_at(place));
         let Some(piece) = self.bodies.piece(id) else { return };
-        let changes: Vec<Change> = tool_cells(tool, at, normal, back * self.look, back * up)
+        let inside = |d: Vec3| crate::along_grid(piece.grid.info(), at, back * d);
+        let changes: Vec<Change> = tool_cells(tool, at, normal, inside(self.look), inside(up))
             .into_iter()
             .map(|v| Change { at: v, old: piece.grid.get(v), new: Mat::AIR })
             .filter(|c| self.packs.mats.breaks(c.old, power))
             .collect();
-        let Some((_, most, voxels)) = Sim::describe(olds(&changes)) else {
+        self.dug_body(id, at, &changes, mat, out);
+    }
+
+    /// The end of every blow against a loose piece.
+    pub(crate) fn dug_body(&mut self, id: BodyId, at: IVec3, changes: &[Change], mat: Mat, out: &mut StepOut) {
+        let place = self.body_point(id, at);
+        let Some((_, most, voxels)) = self.describe(olds(changes)) else {
             return out.small(Event::Hit { at: place, mat, energy: 0.0 });
         };
         self.tools.healed(Some(id), at >> 2);
         out.small(Event::Broke { at: place, mat: most, voxels });
-        self.damage_body(id, &changes, out);
+        self.collect(How::Tool, changes, place);
+        self.damage_body(id, changes, out);
     }
 
     // ---- building ----
@@ -265,11 +308,10 @@ impl Sim {
             return;
         }
         let eye = self.player.eye();
-        let near = eye.clamp(voxel_corner(lo * 4), voxel_corner(hi * 4 + 4));
-        if !self.in_reach(near, out) {
+        let info = *self.world.info();
+        if !self.in_reach(nearest_of_box(&info, eye, lo * 4, hi * 4 + 4), out) {
             return;
         }
-        let (mine_lo, mine_hi) = self.player_box();
         let (mut e, mut in_the_way) = (Edits::new(), false);
         for y in lo.y..=hi.y {
             for z in lo.z..=hi.z {
@@ -280,10 +322,8 @@ impl Sim {
                             .filter(|b| mask >> b & 1 == 1)
                             .map(move |b| corner + IVec3::new(b & 3, b >> 4, b >> 2 & 3))
                     };
-                    let touches = corner.cmple(mine_hi).all()
-                        && (corner + 3).cmpge(mine_lo).all()
-                        && voxels().any(|v| v.cmpge(mine_lo).all() && v.cmple(mine_hi).all());
-                    if touches {
+                    let near = info.center(corner + 2).distance(self.player.center()) < 3.0;
+                    if near && voxels().any(|v| self.is_in_player(v)) {
                         in_the_way = true;
                         continue;
                     }
@@ -301,31 +341,47 @@ impl Sim {
             }
             return;
         }
+        if !self.pay_for(&e.changes, mat) {
+            // Not enough in the bag: nothing was built.
+            e.undo(&mut self.world, &mut Edits::new());
+            return out.say("You do not have enough of that. Dig some or make some.");
+        }
         let new = e.changes.iter().map(|c| (c.at, c.new));
-        if let Some((at, mat, voxels)) = Sim::describe(new) {
+        if let Some((at, mat, voxels)) = self.describe(new) {
             out.events.push(Event::Placed { at, mat, voxels });
         }
+        self.has_built(&e.changes);
         self.log.all(&e);
         self.remember(e);
     }
 
-    /// First and last voxel that the player's box touches.
-    fn player_box(&self) -> (IVec3, IVec3) {
+    /// Would this voxel of the world be inside of the player?
+    pub(crate) fn is_in_player(&self, v: IVec3) -> bool {
+        let info = self.world.info();
         let p = &self.player;
-        let up = p.down.up();
-        let half = (Vec3::ONE - up.abs()) * (p.width * 0.5);
-        let head = p.pos + up * p.height;
-        (voxel_at(p.pos.min(head) - half + 0.01), voxel_at(p.pos.max(head) + half - 0.01))
+        // Seen from the feet, in metres along his own axes.
+        let d = info.center(v) - p.pos;
+        let [x, z] = tp_core::sides_of(p.up);
+        let (half, own) = (VOXEL_M * 0.5, p.width * 0.5);
+        let h = d.dot(p.up);
+        d.dot(x).abs() < half + own - 0.01
+            && d.dot(z).abs() < half + own - 0.01
+            && h > 0.01 - half
+            && h < p.height + half - 0.01
     }
 
     // ---- fire, water, doors ----
 
     fn light(&mut self, target: Target, out: &mut StepOut) {
+        if !self.life.has_fire() {
+            return out.say("Light a torch first.");
+        }
         let mats = &self.packs.mats;
         match target {
             Target::Beast(number) => self.hit_beast(number, out),
+            Target::Critter(_) => {}
             Target::World(at) => {
-                let place = voxel_center(at);
+                let place = self.world.info().center(at);
                 if !self.in_reach(place, out) {
                     return;
                 }
@@ -340,8 +396,7 @@ impl Sim {
             Target::Body(id, at) => {
                 let Some(piece) = self.bodies.piece(id) else { return };
                 let burns = mats.get(piece.grid.get(at)).burn.is_some() && !piece.burning.contains(&at);
-                let (pos, rot) = self.bodies.pose(id);
-                let place = pos + rot * voxel_center(at);
+                let place = self.body_point(id, at);
                 if burns
                     && self.in_reach(place, out)
                     && let Some(fire) = self.bodies.piece_mut_burning(id)
@@ -354,7 +409,8 @@ impl Sim {
     }
 
     fn bucket(&mut self, at: IVec3, pour: bool, out: &mut StepOut) {
-        if !self.in_reach(voxel_center(at), out) {
+        let place = self.world.info().center(at);
+        if !self.in_reach(place, out) {
             return;
         }
         let (mats, mut e) = (&self.packs.mats, Edits::new());
@@ -365,14 +421,20 @@ impl Sim {
             tp_cells::scoop(&mut self.world, mats, at, voxels, &mut e)
         };
         if n > 0 {
-            out.events.push(Event::Splash { at: voxel_center(at) });
+            out.events.push(Event::Splash { at: place });
         }
         self.log.all(&e);
     }
 
     fn use_fixture(&mut self, at: IVec3, out: &mut StepOut) {
-        let Some(i) = self.fixtures.iter().position(|f| f.owns(&self.world, at)) else { return };
-        if !self.in_reach(voxel_center(at), out) || !self.switch(i, out) {
+        let place = self.world.info().center(at);
+        let Some(i) = self.fixtures.iter().position(|f| f.owns(&self.world, at)) else {
+            if place.distance(self.player.eye()) <= REACH_M {
+                self.mods_used(at, place);
+            }
+            return;
+        };
+        if !self.in_reach(place, out) || !self.switch(i, out) {
             return;
         }
         if self.fixtures[i].kind == FixtureKind::Lever {
@@ -389,6 +451,7 @@ impl Sim {
                     self.got.push(item.clone());
                 }
             }
+            self.found(&gives);
             out.events.push(Event::Got { items: gives });
         }
     }
@@ -408,12 +471,14 @@ impl Sim {
         true
     }
 
-    fn teleport(&mut self, feet: Vec3, out: &mut StepOut) {
+    pub(crate) fn teleport(&mut self, feet: Vec3, out: &mut StepOut) {
         if !feet.is_finite() {
             return;
         }
         let way = feet - self.player.pos;
         self.player.pos = feet;
+        self.player.up = self.world.info().up_at(feet);
+        self.powers.rope = None;
         self.player.vel = Vec3::ZERO;
         if let Some(id) = self.held() {
             let (pos, rot): (Vec3, Quat) = self.bodies.pose(id);

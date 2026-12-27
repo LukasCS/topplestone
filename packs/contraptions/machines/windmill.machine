@@ -1,0 +1,8 @@
+# Parts, ropes and wires of prefabs/windmill.toml. This file is TOML.
+
+[[part]]
+key = "contraptions:axle"
+min = [10, 24, 12]
+size = [2, 2, 2]
+out = [0, 0, 1]
+axis = [0, 0, 1]

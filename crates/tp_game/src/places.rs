@@ -1,6 +1,7 @@
 //! Where the files of the game are: `packs`, `saves` and `settings.toml`, all next to the program.
 
 use std::path::{Path, PathBuf};
+use tp_sim::WorldKind;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Places {
@@ -34,25 +35,34 @@ impl Places {
         self.root.join("settings.toml")
     }
 
-    /// Every island has its own folder, so a new island never pushes out the saves of an old one.
-    pub fn island(&self, seed: u64) -> PathBuf {
-        self.root.join("saves").join(format!("island_{seed}"))
+    /// Every world has its own folder, so a new one never pushes out the saves of an old one.
+    /// The folders of the first version hold islands and keep their names.
+    pub fn save_of(&self, world: WorldKind, seed: u64) -> PathBuf {
+        let kind = if matches!(world, WorldKind::Planet(_)) { "planet" } else { "island" };
+        self.root.join("saves").join(format!("{kind}_{seed}"))
     }
 
-    /// Saved islands with their seed, the one played last first.
-    pub fn islands(&self) -> Vec<(u64, PathBuf)> {
+    /// Names of the saved worlds ("Planet 12") with their folders, the one played last first.
+    pub fn saved(&self) -> Vec<(String, PathBuf)> {
         let Ok(all) = std::fs::read_dir(self.root.join("saves")) else { return Vec::new() };
         let mut found: Vec<_> = all
             .flatten()
             .filter_map(|e| {
-                let seed = e.file_name().to_str()?.strip_prefix("island_")?.parse().ok()?;
+                let name = e.file_name();
+                let (kind, seed) = name.to_str()?.split_once('_')?;
+                let seed: u64 = seed.parse().ok()?;
+                let name = match kind {
+                    "planet" => format!("Planet {seed}"),
+                    "island" => format!("Island {seed}"),
+                    _ => return None,
+                };
                 let newest = std::fs::read_dir(e.path())
                     .ok()?
                     .flatten()
                     .filter(|f| f.path().extension().is_some_and(|x| x == "tps"))
                     .filter_map(|f| f.metadata().ok()?.modified().ok())
                     .max()?;
-                Some((newest, seed, e.path()))
+                Some((newest, name, e.path()))
             })
             .collect();
         found.sort_by_key(|f| std::cmp::Reverse(f.0));
@@ -81,14 +91,20 @@ mod tests {
     fn game_places() {
         let root = std::env::temp_dir().join(format!("tp_places_{}", std::process::id()));
         let p = Places::at(&root);
-        assert!(p.islands().is_empty() && p.packs().is_none());
-        for (seed, file) in [(7, "save_000001.tps"), (9, "save_000001.tps"), (11, "notes.txt")] {
-            std::fs::create_dir_all(p.island(seed)).unwrap();
-            std::fs::write(p.island(seed).join(file), "x").unwrap();
+        assert!(p.saved().is_empty() && p.packs().is_none());
+        let island = WorldKind::Island(tp_sim::WorldSize::Big);
+        let planet = WorldKind::Planet(tp_sim::PlanetSize::Big);
+        for (kind, seed, file) in
+            [(island, 7, "save_000001.tps"), (planet, 7, "save_000001.tps"), (island, 11, "notes.txt")]
+        {
+            let dir = p.save_of(kind, seed);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), "x").unwrap();
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
-        let seeds: Vec<u64> = p.islands().into_iter().map(|i| i.0).collect();
-        assert_eq!(seeds, [9, 7], "newest first, and only folders with a save");
+        let names: Vec<String> = p.saved().into_iter().map(|i| i.0).collect();
+        assert_eq!(names, ["Planet 7", "Island 7"], "newest first, and only folders with a save");
+        assert!(p.save_of(island, 7).ends_with("island_7"), "the folder of the first version");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

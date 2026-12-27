@@ -44,11 +44,11 @@ pub fn wheel(w: &mut World, y: f32) {
     tell(w, MouseWheel { unit, x: 0.0, y, window: Entity::PLACEHOLDER, phase });
 }
 
-/// Plays the island that is shown behind the title.
+/// Free building in the world that is shown behind the title.
 pub fn start(w: &mut World) {
     let _ = w.run_system_cached(
         |mut flow: ResMut<Flow>, mut game: ResMut<Game>, mut hands: ResMut<Hands>, mut juice: ResMut<Juice>| {
-            flow::begin(&mut flow, &mut game, &mut hands, &mut juice);
+            flow::begin(&mut flow, &mut game, &mut hands, &mut juice, Some(tp_sim::Mode::Free));
         },
     );
 }

@@ -1,16 +1,19 @@
 //! The processor's copy of what the graphics card holds, and the list of what must be sent.
 
 use crate::layout::*;
-use crate::sky::{SkyLight, class_of};
-use bevy::platform::collections::{HashMap, HashSet};
+use crate::pool::{Pool, Shelf, way_of};
+use crate::world::{WorldCopy, leaf_in_brick, place_brick};
+use bevy::platform::collections::HashMap;
+use bevy::math::DVec3;
 use bevy::prelude::*;
-use std::collections::VecDeque;
-use tp_core::{BRICK_V, Brick, Caps, MatDef, MatKind, MatTable, SupportView, VOXEL_M, VoxelGrid, WorldInfo, down_at};
+use tp_core::{BRICK_V, Caps, MatDef, MatKind, MatTable, SupportView, VOXEL_M, VoxelGrid, WorldShape};
 
 use crate::{Glow, GridHandle, GridStyle, Look};
 
 /// World voxels in one metre. The shader counts in world voxels, not in metres.
 const PER_M: f32 = 1.0 / VOXEL_M;
+/// Moving grids that throw shadows at once.
+const MAX_SHADOW_GRIDS: usize = 32;
 
 /// Words on their way into the storage buffer.
 #[derive(Default)]
@@ -18,10 +21,12 @@ pub(crate) struct Staging {
     pub words: Vec<u32>,
     /// Target word, first word in `words`, number of words.
     pub ranges: Vec<(u32, u32, u32)>,
+    /// Length in words of the buffer this is meant for.
+    pub length: u32,
 }
 
 impl Staging {
-    fn put(&mut self, target: u32, words: &[u32]) {
+    pub fn put(&mut self, target: u32, words: &[u32]) {
         let start = self.words.len() as u32;
         self.words.extend_from_slice(words);
         // Neighbours are joined, so that one call can send them.
@@ -36,139 +41,13 @@ impl Staging {
     }
 }
 
-/// Slots for bricks with mixed contents.
-#[derive(Default)]
-struct Pool {
-    bits: Vec<u32>,
-    mats: Vec<u32>,
-    free: Vec<u32>,
-    /// Given back, but the card may still show them until all waiting pointers are sent.
-    cooling: Vec<u32>,
-    warned: bool,
-}
-
-impl Pool {
-    fn len(&self) -> u32 {
-        self.bits.len() as u32 / BITS_WORDS
-    }
-
-    fn take(&mut self) -> Option<u32> {
-        if let Some(s) = self.free.pop() {
-            return Some(s);
-        }
-        let s = self.len();
-        if s < POOL {
-            self.bits.resize(((s + 1) * BITS_WORDS) as usize, 0);
-            self.mats.resize(((s + 1) * MATS_WORDS) as usize, 0);
-            return Some(s);
-        }
-        self.cooling.pop()
-    }
-
-    fn give_back(&mut self, pointer: u32) {
-        if let Some(s) = slot_of(pointer) {
-            self.cooling.push(s);
-        }
-    }
-
-    fn bits_of(&self, slot: u32) -> &[u32] {
-        &self.bits[(slot * BITS_WORDS) as usize..((slot + 1) * BITS_WORDS) as usize]
-    }
-
-    fn mats_of(&self, slot: u32) -> &[u32] {
-        &self.mats[(slot * MATS_WORDS) as usize..((slot + 1) * MATS_WORDS) as usize]
-    }
-
-    /// Writes a brick and returns its new pointer. `old` is the pointer it had before.
-    fn store(&mut self, b: &Brick, clear: &[bool; 256], old: u32) -> u32 {
-        let d = match b {
-            Brick::Uniform(m) => {
-                self.give_back(old);
-                return if m.is_air() { 0 } else { ONE_MATERIAL | m.0 as u32 };
-            }
-            Brick::Dense(d) => d,
-        };
-        let Some(slot) = slot_of(old).or_else(|| self.take()) else {
-            if !self.warned {
-                self.warned = true;
-                warn!("the brick pool is full: some bricks are drawn in one colour");
-            }
-            return ONE_MATERIAL | most_common(d.mats()) as u32;
-        };
-        let bits = &mut self.bits[(slot * BITS_WORDS) as usize..((slot + 1) * BITS_WORDS) as usize];
-        for (pair, mask) in bits.as_chunks_mut::<2>().0.iter_mut().zip(d.masks()) {
-            *pair = [*mask as u32, (*mask >> 32) as u32];
-        }
-        let mats = &mut self.mats[(slot * MATS_WORDS) as usize..((slot + 1) * MATS_WORDS) as usize];
-        for (word, four) in mats.iter_mut().zip(d.mats().as_chunks::<4>().0) {
-            *word = u32::from_le_bytes(*four);
-        }
-        let has_clear = d.mats().iter().any(|&m| clear[m as usize]);
-        (slot + 1) | if has_clear { HAS_CLEAR } else { 0 }
-    }
-
-    fn send(&self, pointer: u32, out: &mut Staging) {
-        if let Some(s) = slot_of(pointer) {
-            out.put(BITS + s * BITS_WORDS, self.bits_of(s));
-            out.put(MATS + s * MATS_WORDS, self.mats_of(s));
-        }
-    }
-}
-
-fn slot_of(pointer: u32) -> Option<u32> {
-    (pointer != 0 && pointer & ONE_MATERIAL == 0).then(|| (pointer & SLOT_MASK) - 1)
-}
-
-fn most_common(mats: &[u8; 512]) -> u8 {
-    let mut n = [0u16; 256];
-    for &m in mats {
-        n[m as usize] += 1;
-    }
-    (1..=255u8).max_by_key(|&m| n[m as usize]).unwrap_or(0)
-}
-
-/// Fill bits of the 8 leaves of a brick, without see-through voxels.
-fn opaque_masks(b: &Brick, clear: &[bool; 256]) -> [u64; 8] {
-    match b {
-        Brick::Uniform(m) if clear[m.0 as usize] => [0; 8],
-        Brick::Uniform(_) => b.masks(),
-        Brick::Dense(d) => {
-            let mut masks = *d.masks();
-            for (i, &m) in d.mats().iter().enumerate() {
-                if m != 0 && clear[m as usize] {
-                    let (x, z, y) = (i & 7, i >> 3 & 7, i >> 6);
-                    let leaf = (x >> 2) + 2 * (z >> 2) + 4 * (y >> 2);
-                    masks[leaf] &= !(1 << ((x & 3) + 4 * (z & 3) + 16 * (y & 3)));
-                }
-            }
-            masks
-        }
-    }
-}
-
-/// Place of leaf number `k` (0 to 7) inside its brick: x + 2 z + 4 y.
-fn leaf_in_brick(k: usize) -> IVec3 {
-    IVec3::new(k as i32 & 1, k as i32 >> 2, k as i32 >> 1 & 1)
-}
-
-struct WorldCopy {
-    info: WorldInfo,
-    size: IVec3, // in bricks
-    pointers: Vec<u32>,
-    chunks: Vec<u64>,
-    sky: SkyLight,
-}
-
-impl WorldCopy {
-    fn index(&self, brick: IVec3) -> usize {
-        (brick.x + self.size.x * (brick.z + self.size.z * brick.y)) as usize
-    }
-
-    fn light_word(&self, i: u32) -> u32 {
-        let (i, sx, sz) = (i as i32, self.size.x, self.size.z);
-        let b = IVec3::new(i % sx, i / (sx * sz), i / sx % sz);
-        (0..8).fold(0, |w, k| w | self.sky.shown(b * 2 + leaf_in_brick(k)) << (4 * k))
-    }
+/// The birthplace of a piece that was cut out of the planet.
+#[derive(Copy, Clone)]
+struct Home {
+    face: u32,
+    corner: IVec3,
+    /// Its zero point there, in world voxels from the middle of the planet.
+    point: Vec3,
 }
 
 pub(crate) struct GridCopy {
@@ -182,22 +61,25 @@ pub(crate) struct GridCopy {
     pub rot: Quat,
     pub stretch: Vec3,
     pub style: GridStyle,
-    pointers: Vec<u32>,
+    home: Option<Home>,
+    /// Box around the filled voxels in the grid's own metres: middle, turn and edges. It is
+    /// upright at the birthplace of a piece of the planet.
+    middle: Vec3,
+    turn: Quat,
+    edges: Vec3,
+    /// Bricks on the shelf, and on the card.
+    kept: Vec<u32>,
+    sent: Vec<u32>,
     seed: u32,
 }
 
 impl GridCopy {
-    /// Middle of the filled box, in the grid's own metres.
-    fn middle(&self) -> Vec3 {
-        (self.lo + self.hi).as_vec3() * 0.5 * self.voxel_m
-    }
-
     /// Puts a box of 1 m, whose middle is the zero point, around the grid.
     pub fn transform(&self) -> Transform {
         Transform {
-            translation: self.pos + self.rot * self.middle(),
-            rotation: self.rot,
-            scale: ((self.hi - self.lo).as_vec3() * self.voxel_m * self.stretch).max(Vec3::splat(1e-4)),
+            translation: self.pos + self.rot * self.middle,
+            rotation: self.rot * self.turn,
+            scale: (self.edges * self.stretch).max(Vec3::splat(1e-4)),
         }
     }
 
@@ -205,14 +87,55 @@ impl GridCopy {
         self.lo.cmpge(self.hi).any()
     }
 
+    /// Calculates the box from `lo` and `hi`.
+    fn measure(&mut self, g: &VoxelGrid) {
+        self.turn = Quat::IDENTITY;
+        self.middle = (self.lo + self.hi).as_vec3() * 0.5 * self.voxel_m;
+        self.edges = (self.hi - self.lo).as_vec3() * self.voxel_m;
+        self.home = None;
+        let (WorldShape::Patch(p), false) = (&g.info().shape, self.is_empty()) else { return };
+        self.home =
+            Some(Home { face: p.face as u32, corner: p.corner, point: p.home_point().as_vec3() * PER_M });
+        let info = g.info();
+        let (lo, hi) = (self.lo.as_dvec3(), self.hi.as_dvec3());
+        let mid = info.point((lo + hi) * 0.5);
+        let up = info.up_at(mid);
+        let along = info.point(DVec3::new(hi.x, (lo.y + hi.y) * 0.5, (lo.z + hi.z) * 0.5)) - mid;
+        let x = (along - up * along.dot(up)).normalize_or(up.any_orthonormal_vector());
+        self.turn = Quat::from_mat3(&Mat3::from_cols(x, up, x.cross(up)));
+        let back = self.turn.inverse();
+        let (mut a, mut b) = (Vec3::MAX, Vec3::MIN);
+        for i in 0..5 * 5 * 2 {
+            let part = DVec3::new((i % 5) as f64 / 4.0, (i / 25) as f64, (i / 5 % 5) as f64 / 4.0);
+            let q = back * info.point(lo + (hi - lo) * part);
+            (a, b) = (a.min(q), b.max(q));
+        }
+        // Between the points the floor and the roof are a little rounder. The error of a
+        // chord grows with the square of its length.
+        let step = (b - a).max_element() / 4.0;
+        let more = Vec3::splat(0.004 + step * step / (8.0 * p.planet.radius(0).max(1.0) as f32));
+        (a, b) = (a - more, b + more);
+        self.middle = self.turn * ((a + b) * 0.5);
+        self.edges = b - a;
+    }
+
     fn words(&self, slot: u32, in_shadows: bool) -> [u32; GRID_WORDS as usize] {
         let mut w = [0u32; GRID_WORDS as usize];
         // Grid voxel = middle + turn back (world - pos) without the stretch.
         let back = Mat3::from_quat(self.rot.inverse());
+        let own = Mat3::from_quat(self.turn);
         let shrink = Mat3::from_diagonal(1.0 / self.stretch.max(Vec3::splat(1e-3)));
+        let shrink = own * shrink * own.transpose();
         let m = shrink * back * (VOXEL_M / self.voxel_m);
-        let c = self.middle();
-        let shift = (c + shrink * (back * -self.pos - c)) / self.voxel_m;
+        let c = self.middle;
+        let mut shift = (c + shrink * (back * -self.pos - c)) / self.voxel_m;
+        if let Some(h) = &self.home {
+            shift += h.point;
+            w[32] = h.face + 1;
+            for k in 0..3 {
+                w[33 + k] = h.corner[k] as u32;
+            }
+        }
         for row in 0..3 {
             let r = m.row(row);
             for (k, v) in [r.x, r.y, r.z, shift[row]].into_iter().enumerate() {
@@ -241,8 +164,8 @@ impl GridCopy {
 
     /// Middle and radius in world voxels.
     fn sphere(&self) -> Vec4 {
-        let half = (self.hi - self.lo).as_vec3() * 0.5 * self.voxel_m * self.stretch;
-        ((self.pos + self.rot * self.middle()) * PER_M).extend(half.length() * PER_M)
+        let half = self.edges * 0.5 * self.stretch;
+        ((self.pos + self.rot * self.middle) * PER_M).extend(half.length() * PER_M)
     }
 }
 
@@ -255,17 +178,18 @@ pub struct VoxelScene {
     world: Option<WorldCopy>,
     /// The whole world must be sent again.
     whole: bool,
+    shelf: Shelf,
     pool: Pool,
-    /// World bricks that wait for their turn, oldest first.
-    queue: VecDeque<u32>,
-    queued: HashSet<u32>,
-    light_changed: HashSet<u32>,
+    detail: f32,
+    /// Words of the buffer on the card.
+    length: u32,
     pub(crate) grids: Vec<Option<GridCopy>>,
     handles: HashMap<u32, Option<u32>>,
     next: u32,
     pub(crate) gone: Vec<Entity>,
     sent_grids: Vec<u32>,
     sent_header: Vec<u32>,
+    sent_glows: Vec<u32>,
     support_sent: Option<SupportView>,
     /// Pieces of the buffer that are ready to go.
     ready: Staging,
@@ -284,16 +208,17 @@ impl Default for VoxelScene {
             materials_sent: false,
             world: None,
             whole: false,
-            pool: Pool::default(),
-            queue: VecDeque::new(),
-            queued: HashSet::default(),
-            light_changed: HashSet::default(),
+            shelf: Shelf::default(),
+            pool: Pool::new(POOL, SMALL),
+            detail: 0.9,
+            length: SMALL,
             grids: (0..MAX_GRIDS).map(|_| None).collect(),
             handles: HashMap::default(),
             next: 0,
             gone: Vec::new(),
             sent_grids: Vec::new(),
             sent_header: Vec::new(),
+            sent_glows: Vec::new(),
             support_sent: None,
             ready: Staging::default(),
             crumbs: Vec::new(),
@@ -344,113 +269,53 @@ impl VoxelScene {
         }
         self.clear = clear;
         // Mixed bricks carry a mark that says "has see-through voxels".
-        let (pool, whole) = (&self.pool, &mut self.whole);
-        let mark = |p: &mut u32| {
-            if let Some(s) = slot_of(*p) {
-                let any = pool.mats_of(s).iter().any(|w| w.to_le_bytes().iter().any(|&m| clear[m as usize]));
-                *p = *p & !HAS_CLEAR | if any { HAS_CLEAR } else { 0 };
-            }
-        };
         if let Some(w) = &mut self.world {
-            w.pointers.iter_mut().for_each(mark);
-            *whole = true;
+            w.mark_clear(&clear, &self.shelf);
         }
-        for (slot, g) in self.grids.iter_mut().enumerate() {
-            if let Some(g) = g {
-                g.pointers.iter_mut().for_each(mark);
-                self.ready.put(GRID_BRICKS + slot as u32 * BRICKS_PER_GRID, &g.pointers);
+        for g in self.grids.iter_mut().flatten() {
+            for p in g.kept.iter_mut().filter(|p| way_of(**p).is_some()) {
+                *p = *p & !HAS_CLEAR | if self.shelf.holds_clear(*p, &clear) { HAS_CLEAR } else { 0 };
             }
         }
+        self.whole = self.world.is_some() || self.grids.iter().any(Option::is_some);
     }
 
-    /// Replaces the whole world, also with one of another size.
+    /// Replaces the whole world, also with one of another size or shape.
     pub fn upload_world(&mut self, g: &VoxelGrid) {
-        for p in self.world.take().into_iter().flat_map(|w| w.pointers) {
-            if let Some(s) = slot_of(p) {
-                self.pool.free.push(s);
-            }
-        }
-        self.queue.clear();
-        self.queued.clear();
-        self.light_changed.clear();
+        self.world = None;
         self.whole = true;
-        let (size, chunks) = (g.size_bricks(), g.size_chunks());
-        if g.brick_count() > MAX_WORLD_BRICKS || chunks.element_product() as u32 > MAX_CHUNKS {
-            error!("a world of {size} bricks is too large to draw");
+        // The bricks of the old world go; those of the moving grids stay.
+        let old = std::mem::take(&mut self.shelf);
+        for p in self.grids.iter_mut().flatten().flat_map(|g| &mut g.kept) {
+            *p = self.shelf.take_over(&old, *p);
+        }
+        if g.chunk_count() > MAX_CHUNKS {
+            error!("a world of {} bricks is too large to draw", g.size_bricks());
             return;
         }
-        // Low slots first, so that the used part of the pool stays short.
-        self.pool.free.sort_unstable_by(|a, b| b.cmp(a));
-        let leaves = g.size_leaves();
-        let mut class = vec![0u8; leaves.element_product() as usize];
-        let mut pointers = Vec::with_capacity(g.brick_count() as usize);
-        for i in 0..g.brick_count() {
-            let b = g.brick(i);
-            pointers.push(self.pool.store(b, &self.clear, 0));
-            if b.is_empty() {
-                continue;
-            }
-            let first = g.brick_pos(i) * 2;
-            for (k, mask) in opaque_masks(b, &self.clear).into_iter().enumerate() {
-                let p = first + leaf_in_brick(k);
-                class[(p.x + leaves.x * (p.z + leaves.z * p.y)) as usize] = class_of(mask);
-            }
-        }
-        let masks = (0..chunks.element_product()).map(|i| {
-            g.chunk_mask(IVec3::new(i % chunks.x, i / (chunks.x * chunks.z), i / chunks.x % chunks.z))
-        });
-        self.world = Some(WorldCopy {
-            info: *g.info(),
-            size,
-            chunks: masks.collect(),
-            pointers,
-            sky: SkyLight::new(*g.info(), leaves, class),
-        });
+        self.length = match (&g.info().shape, cfg!(target_arch = "wasm32")) {
+            (WorldShape::Planet(_), false) => LARGE,
+            (WorldShape::Planet(_), true) => LARGE_BROWSER,
+            _ => SMALL,
+        };
+        self.world = Some(WorldCopy::new(g, &self.clear, &mut self.shelf));
     }
 
     /// Bricks that changed. At most `Caps::upload_bricks` go up per picture, the rest follow.
     pub fn update_bricks(&mut self, g: &VoxelGrid, bricks: &[u32]) {
-        let same = self.world.as_ref().is_some_and(|w| w.size == g.size_bricks());
-        if !same {
-            if g.brick_count() <= MAX_WORLD_BRICKS {
-                self.upload_world(g);
+        match &mut self.world {
+            Some(w) if w.size == g.size_bricks() && w.info.shape == g.info().shape => {
+                w.update(g, bricks, &self.clear, &mut self.shelf);
             }
-            return;
+            _ => self.upload_world(g),
         }
-        let Some(w) = &mut self.world else { return };
-        let chunks = g.size_chunks();
-        let mut blocks = Vec::with_capacity(bricks.len() * 8);
-        for &i in bricks {
-            if i >= g.brick_count() {
-                continue;
-            }
-            let (b, at) = (g.brick(i), g.brick_pos(i));
-            w.pointers[i as usize] = self.pool.store(b, &self.clear, w.pointers[i as usize]);
-            for (k, mask) in opaque_masks(b, &self.clear).into_iter().enumerate() {
-                blocks.push((at * 2 + leaf_in_brick(k), class_of(mask)));
-            }
-            let c: IVec3 = at >> 2;
-            let ci = c.x + chunks.x * (c.z + chunks.z * c.y);
-            let mask = g.chunk_mask(c);
-            if w.chunks[ci as usize] != mask {
-                w.chunks[ci as usize] = mask;
-                if !self.whole {
-                    self.ready.put(CHUNKS + 2 * ci as u32, &[mask as u32, (mask >> 32) as u32]);
-                }
-            }
-            if self.queued.insert(i) {
-                self.queue.push_back(i);
-            }
-        }
-        let (size, lit) = (w.size, &mut self.light_changed);
-        w.sky.update(&blocks, |leaf| {
-            let b: IVec3 = leaf >> 1;
-            lit.insert((b.x + size.x * (b.z + size.z * b.y)) as u32);
-        });
     }
 
     /// At most 256 grids of at most 4,096 bricks each. A grid that does not fit is not drawn
     /// and a warning is logged; the handle can still be used.
+    ///
+    /// A piece that was cut out of the planet keeps its bent shape. Its pose is the one of
+    /// `Piece::home_point`: this place and no turn, until it moves.
     pub fn add_grid(&mut self, g: &VoxelGrid, voxel_m: f32) -> GridHandle {
         self.next += 1;
         self.handles.insert(self.next, None);
@@ -476,7 +341,12 @@ impl VoxelScene {
             rot: Quat::IDENTITY,
             stretch: Vec3::ONE,
             style: GridStyle::Solid,
-            pointers: Vec::new(),
+            home: None,
+            middle: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            edges: Vec3::ZERO,
+            kept: Vec::new(),
+            sent: Vec::new(),
             seed: h.0,
         });
         self.handles.insert(h.0, Some(slot as u32));
@@ -487,17 +357,11 @@ impl VoxelScene {
     fn fill_grid(&mut self, slot: usize, g: &VoxelGrid) {
         let Some(copy) = &mut self.grids[slot] else { return };
         copy.size = g.size_bricks();
-        let count = g.brick_count() as usize;
-        for p in copy.pointers.drain(count.min(copy.pointers.len())..) {
-            self.pool.give_back(p);
-        }
-        copy.pointers.resize(count, 0);
+        copy.kept.drain(..).for_each(|p| self.shelf.remove(p));
         let (mut lo, mut hi) = (IVec3::MAX, IVec3::ZERO);
         for i in 0..g.brick_count() {
-            let (b, old) = (g.brick(i), copy.pointers[i as usize]);
-            let new = self.pool.store(b, &self.clear, old);
-            copy.pointers[i as usize] = new;
-            self.pool.send(new, &mut self.ready);
+            let b = g.brick(i);
+            copy.kept.push(self.shelf.store(b, &self.clear));
             let corner = g.brick_pos(i) * BRICK_V;
             for (k, mask) in b.masks().into_iter().enumerate() {
                 let first = corner + leaf_in_brick(k) * 4;
@@ -512,7 +376,18 @@ impl VoxelScene {
             }
         }
         (copy.lo, copy.hi) = (lo.min(hi), hi);
-        self.ready.put(GRID_BRICKS + slot as u32 * BRICKS_PER_GRID, &copy.pointers);
+        copy.measure(g);
+        self.send_grid(slot);
+    }
+
+    fn send_grid(&mut self, slot: usize) {
+        // With `whole` everything is sent later, into an empty pool.
+        let (false, Some(g)) = (self.whole, &mut self.grids[slot]) else { return };
+        g.sent.drain(..).for_each(|p| self.pool.give_back_brick(p));
+        for &p in &g.kept {
+            g.sent.push(place_brick(p, false, &self.shelf, &mut self.pool, &mut self.ready));
+        }
+        self.ready.put(GRID_BRICKS + slot as u32 * BRICKS_PER_GRID, &g.sent);
     }
 
     fn slot(&self, h: GridHandle) -> Option<usize> {
@@ -541,6 +416,7 @@ impl VoxelScene {
     }
 
     /// Stretches a grid around the middle of its filled voxels, for the squash of a placed block.
+    /// In a piece of the planet y is upright at its birthplace.
     pub fn set_stretch(&mut self, h: GridHandle, stretch: Vec3) {
         if let Some(g) = self.grid_mut(h) {
             g.stretch = stretch;
@@ -558,9 +434,8 @@ impl VoxelScene {
         self.handles.remove(&h.0);
         let Some(g) = slot.and_then(|s| self.grids[s].take()) else { return };
         self.gone.extend(g.entity);
-        for p in g.pointers {
-            self.pool.give_back(p);
-        }
+        g.kept.into_iter().for_each(|p| self.shelf.remove(p));
+        g.sent.into_iter().for_each(|p| self.pool.give_back_brick(p));
     }
 
     pub fn set_look(&mut self, look: Look) {
@@ -572,8 +447,23 @@ impl VoxelScene {
         &self.look
     }
 
+    /// Share of the graphics memory that the world may use, 0 to 1. With less, the areas far from
+    /// the eye are drawn from blocks of 1 m. For weak machines; the start value is 0.9.
+    pub fn set_detail(&mut self, share: f32) {
+        self.detail = share.clamp(0.0, 0.9);
+    }
+
     pub(crate) fn has_world(&self) -> bool {
         self.world.is_some()
+    }
+
+    pub(crate) fn on_planet(&self) -> bool {
+        self.world.as_ref().is_some_and(|w| w.info.is_planet())
+    }
+
+    /// Words of the buffer that this scene needs.
+    pub(crate) fn length(&self) -> u32 {
+        self.length
     }
 
     /// Time the graphics card needed for the last measured picture, if it reports it.
@@ -583,76 +473,65 @@ impl VoxelScene {
 
     /// World bricks that still wait to be sent to the graphics card.
     pub fn waiting(&self) -> usize {
-        self.queue.len()
+        self.world.as_ref().map_or(0, WorldCopy::waiting)
     }
 
-    /// Pool slots in use, of 98,304.
+    /// Bricks with mixed contents that are kept for drawing. Buried ones are not kept.
     pub fn pool_used(&self) -> usize {
-        self.pool.len() as usize - self.pool.free.len() - self.pool.cooling.len()
+        self.shelf.count
+    }
+
+    /// Share of the graphics memory for bricks that is in use, 0 to 1.
+    pub fn pool_share(&self) -> f32 {
+        1.0 - self.pool.free_pages() as f32 / (self.pool.capacity() / 4096).max(1) as f32
     }
 
     /// Is there a filled voxel at this point (in metres)? For crumbs that bounce.
     pub(crate) fn filled(&self, p: Vec3) -> bool {
         let Some(w) = &self.world else { return false };
-        let v = tp_core::voxel_at(p);
-        let b: IVec3 = v >> 3;
-        if v.cmplt(IVec3::ZERO).any() || b.cmpge(w.size).any() {
-            return false;
-        }
-        let pointer = w.pointers[w.index(b)];
-        let mat = match slot_of(pointer) {
-            Some(s) => {
-                let i = tp_core::voxel_in_brick(v);
-                self.pool.mats_of(s)[i / 4].to_le_bytes()[i % 4]
-            }
-            None => (pointer & 255) as u8,
-        };
-        mat != 0 && !self.clear[mat as usize]
+        let m = w.mat_at(p, &self.shelf);
+        m != 0 && !self.clear[m as usize]
     }
 
-    pub(crate) fn down(&self, p: Vec3) -> Vec3 {
-        self.world.as_ref().map_or(Vec3::NEG_Y, |w| down_at(&w.info, p).dir())
+    pub(crate) fn up(&self, p: Vec3) -> Vec3 {
+        self.world.as_ref().map_or(Vec3::Y, |w| w.info.up_at(p))
     }
 
     /// Fills `out` with everything that goes to the graphics card for the next picture.
     pub(crate) fn collect(&mut self, out: &mut Staging) {
-        std::mem::swap(out, &mut self.ready);
+        out.length = self.length;
+        if std::mem::take(&mut self.whole) {
+            self.ready = Staging::default();
+            self.pool = Pool::new(POOL, self.length);
+            self.materials_sent = false;
+            self.sent_grids.clear();
+            self.sent_header.clear();
+            self.sent_glows.clear();
+            self.support_sent = None;
+            // The moving grids first: they always get all their voxels.
+            for g in self.grids.iter_mut().flatten() {
+                g.sent.clear();
+            }
+            for slot in 0..self.grids.len() {
+                self.send_grid(slot);
+            }
+            if let Some(w) = &mut self.world {
+                w.send_all(self.camera, self.detail, &self.shelf, &mut self.pool, out);
+                if let WorldShape::Planet(p) = &w.info.shape {
+                    out.put(TANS, &crate::clouds::tangents(p));
+                    out.put(CLOUDS, &crate::clouds::map());
+                }
+            }
+        } else if let Some(w) = &mut self.world {
+            w.send(self.camera, self.detail, self.caps.upload_bricks, &self.shelf, &mut self.pool, out);
+        }
+        for (to, from, n) in self.ready.ranges.drain(..) {
+            out.put(to, &self.ready.words[from as usize..(from + n) as usize]);
+        }
+        self.ready.words.clear();
         if !self.materials_sent {
             self.materials_sent = true;
             out.put(MATERIALS, &self.materials);
-        }
-        if std::mem::take(&mut self.whole) {
-            self.queue.clear();
-            self.queued.clear();
-            self.light_changed.clear();
-            if let Some(w) = &self.world {
-                let masks: Vec<u32> = w.chunks.iter().flat_map(|m| [*m as u32, (*m >> 32) as u32]).collect();
-                out.put(CHUNKS, &masks);
-                out.put(WORLD_BRICKS, &w.pointers);
-                let light: Vec<u32> = (0..w.pointers.len() as u32).map(|i| w.light_word(i)).collect();
-                out.put(LIGHT, &light);
-                out.put(BITS, &self.pool.bits);
-                out.put(MATS, &self.pool.mats);
-            }
-        }
-        if let Some(w) = &self.world {
-            let now = self.queue.len().min(self.caps.upload_bricks);
-            for i in self.queue.drain(..now) {
-                self.queued.remove(&i);
-                let p = w.pointers[i as usize];
-                self.pool.send(p, out);
-                out.put(WORLD_BRICKS + i, &[p]);
-            }
-            if !self.light_changed.is_empty() {
-                let mut lit: Vec<u32> = self.light_changed.drain().collect();
-                lit.sort_unstable();
-                for i in lit {
-                    out.put(LIGHT + i, &[w.light_word(i)]);
-                }
-            }
-        }
-        if self.queue.is_empty() {
-            self.pool.free.append(&mut self.pool.cooling);
         }
         if !self.crumbs.is_empty() {
             out.put(CRUMBS, &self.crumbs);
@@ -701,11 +580,28 @@ impl VoxelScene {
             out.put(SUPPORT, &words);
             self.support_sent = Some(s.clone());
         }
+        let glows = self.glow_words();
+        if glows != self.sent_glows {
+            out.put(GLOWS, &glows);
+            self.sent_glows = glows;
+        }
         let header = self.header(&near);
         if header != self.sent_header {
             out.put(HEADER, &header);
             self.sent_header = header;
         }
+    }
+
+    /// The nearest lights.
+    fn glow_words(&self) -> Vec<u32> {
+        let mut glows: Vec<&Glow> = self.look.glows.iter().collect();
+        glows.sort_by(|a, b| (a.at - self.camera).length().total_cmp(&(b.at - self.camera).length()));
+        glows.truncate(if self.on_planet() { MAX_GLOWS } else { 16 });
+        let words = |g: &Glow| {
+            let p = g.at * PER_M;
+            [p.x, p.y, p.z, g.radius * PER_M, g.color[0], g.color[1], g.color[2], 0.0].map(f32::to_bits)
+        };
+        glows.into_iter().flat_map(words).collect()
     }
 
     fn header(&self, near: &[(f32, u32, Vec4)]) -> Vec<u32> {
@@ -716,7 +612,7 @@ impl VoxelScene {
                 h[at + k] = x.to_bits();
             }
         };
-        let up = -self.down(self.camera);
+        let up = self.up(self.camera);
         put(4, &up.to_array());
         put(7, &[look.sea_height.unwrap_or(0.0) * PER_M]);
         put(8, &look.sun_dir.normalize_or(up).to_array());
@@ -734,23 +630,31 @@ impl VoxelScene {
             let ball = near.iter().fold(first.2, |a, (_, _, b)| join(a, *b));
             put(36, &ball.to_array());
         }
-        let mut glows: Vec<&Glow> = look.glows.iter().collect();
-        glows.sort_by(|a, b| (a.at - self.camera).length().total_cmp(&(b.at - self.camera).length()));
-        glows.truncate(MAX_GLOWS);
-        for (i, g) in glows.iter().enumerate() {
-            let p = g.at * PER_M;
-            put(64 + i * 8, &[p.x, p.y, p.z, g.radius * PER_M, g.color[0], g.color[1], g.color[2]]);
+        put(40, &look.moon_dir.normalize_or(-up).to_array());
+        put(47, &[look.clouds.clamp(0.0, 1.0)]);
+        if let Some(w) = &self.world
+            && let WorldShape::Planet(p) = &w.info.shape
+        {
+            let sea = if w.info.sea_level > 0 { w.info.sea_level } else { p.natural_sea() };
+            // The clouds drift around an axis of their own.
+            let drift = Quat::from_axis_angle(Vec3::new(0.35, 0.9, 0.2).normalize(), -look.time * 0.0045);
+            put(48, &Mat3::from_quat(drift).to_cols_array());
+            put(60, &[(p.core + sea) as f32, (p.layers - sea) as f32]);
+            h[44] = p.face as u32;
+            h[45] = p.layers as u32;
+            h[46] = p.core as u32;
         }
-        h[19] = glows.len() as u32;
+        h[19] = self.sent_glows.len() as u32 / GLOW_WORDS;
         h[23] = near.len() as u32;
         if let Some(w) = &self.world {
             for (k, v) in (w.size * BRICK_V).to_array().into_iter().enumerate() {
                 h[k] = v as u32;
             }
         }
-        h[3] = look.sea_height.is_some() as u32
+        h[3] = (look.sea_height.is_some() && !self.on_planet()) as u32
             | (look.support.is_some() as u32) << 1
-            | (look.wave.is_some() as u32) << 2;
+            | (look.wave.is_some() as u32) << 2
+            | (look.lamp_shadows as u32) << 3;
         if let Some(s) = &look.support {
             for k in 0..3 {
                 h[28 + k] = s.min_leaf[k] as u32;
@@ -781,8 +685,8 @@ fn join(a: Vec4, b: Vec4) -> Vec4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tp_core::testkit::{block, flat_64, mat, materials, tower};
-    use tp_core::{Mat, hash_u64};
+    use tp_core::testkit::{block, flat_64, mat, materials, planet, tower};
+    use tp_core::{Mat, PlanetShape, hash_u64};
 
     /// A stand-in for the graphics card: applies what is sent.
     struct Card(Vec<u32>);
@@ -798,27 +702,107 @@ mod tests {
             out.words.len()
         }
 
-        /// Reads a voxel the way the shader does.
-        fn mat(&self, first_pointer: u32, size: IVec3, v: IVec3) -> u8 {
-            let b: IVec3 = v >> 3;
-            let p = self.0[(first_pointer as i32 + b.x + size.x * (b.z + size.z * b.y)) as usize];
-            let Some(s) = slot_of(p) else { return (p & 255) as u8 };
-            let i = tp_core::voxel_in_brick(v) as u32;
-            let m = self.0[(MATS + s * MATS_WORDS + i / 4) as usize].to_le_bytes()[(i % 4) as usize];
-            let (l, q): (IVec3, IVec3) = ((v >> 2) & 1, v & 3);
-            let bit = (q.x + 4 * q.z + 16 * q.y) as u32;
-            let word = BITS + s * BITS_WORDS + 2 * (l.x + 2 * l.z + 4 * l.y) as u32 + bit / 32;
-            assert_eq!(self.0[word as usize] >> (bit % 32) & 1 == 1, m != 0, "fill bit at {v}");
-            m
+        fn word(&self, at: u32) -> u32 {
+            self.0[at as usize]
         }
 
-        fn same(&self, first: u32, g: &VoxelGrid) {
-            for i in 0..4000u64 {
-                let r = |k| (hash_u64(1, i, IVec3::ZERO, k) >> 20) as i32 & 0xfffff;
-                let v = IVec3::new(r(0), r(1), r(2)) % g.size_voxels();
-                assert_eq!(self.mat(first, g.size_bricks(), v), g.get(v).0, "voxel {v}");
+        fn grid_pointer(&self, size: IVec3, v: IVec3) -> u32 {
+            let b: IVec3 = v >> 3;
+            self.word(GRID_BRICKS + (b.x + size.x * (b.z + size.z * b.y)) as u32)
+        }
+
+        /// Head of the chunk and pointer of the brick.
+        fn world_pointer(&self, size: IVec3, v: IVec3) -> u32 {
+            let (c, chunks): (IVec3, IVec3) = (v >> 5, (size + 3) >> 2);
+            let head = self.word(CHUNKS + (c.x + chunks.x * (c.z + chunks.z * c.y)) as u32);
+            if head & ONE_MATERIAL != 0 {
+                return if head & 255 == 0 { 0 } else { ONE_MATERIAL | head & 255 };
+            }
+            let b: IVec3 = (v >> 3) & 3;
+            let k = (b.x + 4 * b.z + 16 * b.y) as u32;
+            let p = self.word(head + 2 + k);
+            assert_eq!(self.word(head + k / 32) >> (k % 32) & 1 == 1, p != 0, "mask bit at {v}");
+            p
+        }
+
+        /// Reads a voxel the way the shader does (`mat_in_brick`).
+        fn mat(&self, p: u32, v: IVec3) -> u8 {
+            if p & ONE_MATERIAL != 0 || p == 0 {
+                return p as u8;
+            }
+            let at = p & PLACE_MASK;
+            let (l, q): (IVec3, IVec3) = ((v >> 2) & 1, v & 3);
+            let way = p >> 28 & 3;
+            if way == 3 {
+                return (self.word(at + l.y as u32) >> (8 * l.x + 16 * l.z)) as u8;
+            }
+            let bit = (q.x + 4 * q.z + 16 * q.y) as u32;
+            if self.word(at + 2 * (l.x + 2 * l.z + 4 * l.y) as u32 + bit / 32) >> (bit % 32) & 1 == 0 {
+                return 0;
+            }
+            let (n, at) = (tp_core::voxel_in_brick(v) as u32, at + 16);
+            match way {
+                2 => self.word(at) as u8,
+                1 => {
+                    let i = self.word(at + 1 + n / 16) >> (n % 16 * 2) & 3;
+                    (self.word(at) >> (8 * i)) as u8
+                }
+                _ => (self.word(at + n / 4) >> (n % 4 * 8)) as u8,
             }
         }
+
+        fn same_grid(&self, g: &VoxelGrid) {
+            for i in 0..4000 {
+                let v = random(i, g.size_voxels());
+                assert_eq!(self.mat(self.grid_pointer(g.size_bricks(), v), v), g.get(v).0, "voxel {v}");
+            }
+        }
+
+        /// Everything that a ray can meet is the same. Buried voxels only have to be filled.
+        /// Far away, in low detail, a full leaf must not be empty and an empty one not full.
+        fn same_world(&self, g: &VoxelGrid) {
+            for i in 0..60_000 {
+                self.same_voxel(g, random(i, g.size_voxels()));
+            }
+        }
+
+        fn same_voxel(&self, g: &VoxelGrid, v: IVec3) {
+            if g.info().canon(v) != Some(v) {
+                return;
+            }
+            let (p, want) = (self.world_pointer(g.size_bricks(), v), g.get(v));
+            let got = self.mat(p, v);
+            if p != 0 && p & ONE_MATERIAL == 0 && p >> 28 & 3 == 3 {
+                let first = v & !3;
+                let filled = (0..64).any(|i| !g.get(first + IVec3::new(i & 3, i >> 4, i >> 2 & 3)).is_air());
+                assert_eq!(got != 0, filled, "leaf of {v}");
+                return;
+            }
+            let sides = [IVec3::X, IVec3::Y, IVec3::Z].into_iter().flat_map(|d| [d, -d]);
+            let seen = sides.into_iter().any(|d| g.get(v + d).is_air());
+            if seen || want.is_air() {
+                assert_eq!(got, want.0, "voxel {v}");
+            } else {
+                assert!(got != 0, "hole at {v}");
+            }
+        }
+    }
+
+    fn random(i: u64, size: IVec3) -> IVec3 {
+        let r = |k| (hash_u64(1, i, IVec3::ZERO, k) >> 20) as i32 & 0xfffff;
+        IVec3::new(r(0), r(1), r(2)) % size
+    }
+
+    /// Bricks of a box, for `update_bricks`.
+    fn bricks_of(g: &VoxelGrid, lo: IVec3, hi: IVec3) -> Vec<u32> {
+        let (a, b): (IVec3, IVec3) = (lo >> 3, (hi - 1) >> 3);
+        let mut bricks = Vec::new();
+        for y in a.y..=b.y {
+            for z in a.z..=b.z {
+                bricks.extend((a.x..=b.x).filter_map(|x| g.brick_index(IVec3::new(x, y, z))));
+            }
+        }
+        bricks
     }
 
     #[test]
@@ -827,11 +811,11 @@ mod tests {
         let mut g = flat_64(&t);
         tower(&mut g, IVec3::new(100, 32, 100), 24, 120, 4, mat(&t, "old_stone"));
         let mut s = VoxelScene::default();
-        let mut card = Card(vec![0; TOTAL as usize]);
+        let mut card = Card(vec![0; SMALL as usize]);
         s.set_materials(&t);
         s.upload_world(&g);
         card.take(&mut s);
-        card.same(WORLD_BRICKS, &g);
+        card.same_world(&g);
         let quiet = card.take(&mut s);
         assert!(quiet <= HEADER_LEN as usize, "{quiet} words for a picture without a change");
 
@@ -842,28 +826,94 @@ mod tests {
             let lo = IVec3::new(r(0) % 200, r(1) % 150, r(2) % 200);
             let hi = lo + IVec3::new(r(3) % 40, r(4) % 40, r(5) % 40) + 1;
             g.fill_box(lo, hi, if r(6) % 2 == 0 { Mat::AIR } else { stone });
-            let mut bricks = Vec::new();
-            for y in lo.y >> 3..=(hi.y - 1) >> 3 {
-                for z in lo.z >> 3..=(hi.z - 1) >> 3 {
-                    for x in lo.x >> 3..=(hi.x - 1) >> 3 {
-                        bricks.extend(g.brick_index(IVec3::new(x, y, z)));
-                    }
-                }
-            }
-            s.update_bricks(&g, &bricks);
+            s.update_bricks(&g, &bricks_of(&g, lo, hi));
             let piece = block(IVec3::new(9 + round as i32 % 7, 20, 11), stone);
             let h = s.add_grid(&piece, 0.25);
             card.take(&mut s);
-            card.same(GRID_BRICKS, &piece);
+            card.same_grid(&piece);
             s.remove_grid(h);
         }
         while s.waiting() > 0 {
             card.take(&mut s);
         }
         card.take(&mut s);
-        card.same(WORLD_BRICKS, &g);
-        let dense = (0..g.brick_count()).filter(|&i| matches!(g.brick(i), Brick::Dense(_))).count();
-        assert_eq!(s.pool_used(), dense, "pool slots were lost");
+        card.same_world(&g);
+        // Nothing was lost on the way: a scene that is made new needs the same.
+        let mut fresh = VoxelScene::default();
+        fresh.set_materials(&t);
+        fresh.upload_world(&g);
+        let mut other = Card(vec![0; SMALL as usize]);
+        other.take(&mut fresh);
+        other.same_world(&g);
+        assert_eq!(s.pool_used(), fresh.pool_used(), "bricks were lost");
+    }
+
+    #[test]
+    fn render_planet_copy() {
+        let t = materials();
+        let mut g = planet(&t, PlanetShape::TEST, 5);
+        let mut s = VoxelScene::default();
+        let mut card = Card(vec![0; LARGE as usize]);
+        s.set_materials(&t);
+        s.camera = Vec3::new(0.0, 60.0, 0.0);
+        s.upload_world(&g);
+        card.take(&mut s);
+        card.same_world(&g);
+        // Holes and towers everywhere, also over the borders of the faces.
+        let stone = mat(&t, "stone");
+        for round in 0..60u64 {
+            let r = |k| (hash_u64(3, round, IVec3::ZERO, k) >> 33) as i32;
+            let on = if round % 2 == 0 { r(8) % 256 } else { 250 };
+            let lo = IVec3::new(32 + on, 60 + r(1) % 60, 32 + r(2) % 250);
+            let hi = lo + IVec3::new(r(3) % 24, r(4) % 30, r(5) % 24) + 1;
+            let m = if r(6) % 2 == 0 { Mat::AIR } else { stone };
+            for y in lo.y..hi.y {
+                for z in lo.z..hi.z {
+                    for x in lo.x..hi.x {
+                        g.set(IVec3::new(x, y, z), m);
+                    }
+                }
+            }
+            s.update_bricks(&g, &bricks_of(&g, lo, hi));
+            card.take(&mut s);
+        }
+        while s.waiting() > 0 {
+            card.take(&mut s);
+        }
+        card.take(&mut s);
+        card.same_world(&g);
+        for x in 270..320 {
+            for i in 0..4000 {
+                let v = random(i, g.size_voxels()).with_x(x);
+                card.same_voxel(&g, v);
+            }
+        }
+        let mut fresh = VoxelScene::default();
+        fresh.set_materials(&t);
+        fresh.upload_world(&g);
+        assert_eq!(s.pool_used(), fresh.pool_used(), "bricks were lost");
+
+        // With little memory the far areas get low detail, and walking around changes which.
+        let full = s.pool_share();
+        s.set_detail(full * 0.6);
+        for place in [Vec3::Y, Vec3::X, Vec3::new(0.0, -1.0, 1.0)] {
+            s.camera = place.normalize() * 40.0;
+            card.take(&mut s);
+            while s.waiting() > 0 {
+                card.take(&mut s);
+            }
+            let (low, all) = s.world.as_ref().unwrap().low_chunks();
+            assert!(low > all / 20 && low < all * 4 / 5, "{low} of {all} chunks in low detail");
+            assert!(s.pool_share() < full, "{} of {full}", s.pool_share());
+            card.same_world(&g);
+        }
+        s.set_detail(0.9);
+        card.take(&mut s);
+        while s.waiting() > 0 {
+            card.take(&mut s);
+        }
+        assert_eq!(s.world.as_ref().unwrap().low_chunks().0, 0);
+        card.same_world(&g);
     }
 
     #[test]
@@ -882,6 +932,27 @@ mod tests {
         assert_eq!(s.waiting(), 1024);
         s.collect(&mut Staging::default());
         assert_eq!(s.waiting(), 1024 - Caps::DESKTOP.upload_bricks);
+    }
+
+    /// A block beside the player is there at once, also when thousands of bricks far away wait.
+    #[test]
+    fn render_near_things_come_first() {
+        let t = materials();
+        let mut g = flat_64(&t);
+        let mut s = VoxelScene::default();
+        s.set_materials(&t);
+        s.upload_world(&g);
+        s.collect(&mut Staging::default());
+        g.fill_box(IVec3::new(0, 28, 0), IVec3::new(256, 32, 256), Mat::AIR);
+        let bricks: Vec<u32> = (0..g.brick_count()).filter(|&i| g.brick_pos(i).y == 3).collect();
+        // The queue begins at one corner, the player stands in the other one.
+        s.camera = Vec3::new(62.0, 9.0, 62.0);
+        s.update_bricks(&g, &bricks);
+        let waits = |s: &VoxelScene, b: IVec3| s.world.as_ref().unwrap().waits(b);
+        assert!(waits(&s, IVec3::new(31, 3, 31)));
+        s.collect(&mut Staging::default());
+        assert!(!waits(&s, IVec3::new(31, 3, 31)), "near");
+        assert!(waits(&s, IVec3::new(0, 3, 0)), "far");
     }
 
     #[test]

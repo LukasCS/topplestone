@@ -1,11 +1,13 @@
 //! Fire: a list of burning voxels that light their neighbours and burn away.
 
 use crate::CellState;
-use crate::flow::{FACES, around};
+use crate::flow::{FACES, around, canon};
 use crate::set::VoxelSet;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
-use tp_core::{Edits, Mat, MatTable, VOXEL_M, VoxelGrid, hash01, voxel_at, voxel_center};
+use tp_core::{
+    Edits, Mat, MatTable, VOXEL_M, VoxelGrid, WorldInfo, WorldShape, hash01, voxel_at, voxel_center,
+};
 
 /// Fire runs on every fourth world tick, so 5 times per second.
 pub const FIRE_EVERY: u64 = 4;
@@ -27,6 +29,8 @@ pub(crate) struct Fire {
     voxels: Vec<IVec3>,
     flames: Vec<Flame>, // same order as `voxels`
     set: VoxelSet,
+    /// The world that burns, to know where in space a voxel lies.
+    info: Option<WorldInfo>,
 }
 
 impl Fire {
@@ -40,6 +44,7 @@ impl Fire {
 
     fn add(&mut self, w: &VoxelGrid, at: IVec3, mat: Mat, seconds: f32) {
         if self.set.insert(w, at) {
+            self.info = Some(*w.info());
             self.voxels.push(at);
             self.flames.push(Flame { mat, left: (seconds * PER_SECOND).round().max(1.0) as u32 });
         }
@@ -113,9 +118,9 @@ pub(crate) fn run(
         let v = fire.voxels[i];
         let down = w.down_at(v).step();
         for (n, o) in around().enumerate() {
-            let at = v + o;
-            let mat = w.get(at);
+            let mat = w.get(v + o);
             let Some((catch, seconds)) = burns[mat.0 as usize] else { continue };
+            let Some(at) = canon(w, v + o) else { continue };
             if fire.contains(at) {
                 continue;
             }
@@ -146,6 +151,7 @@ pub(crate) fn run(
 /// Sets a world voxel on fire. False if it cannot burn, touches water, already burns or the
 /// list is full.
 pub fn ignite(s: &mut CellState, w: &VoxelGrid, t: &MatTable, at: IVec3) -> bool {
+    let Some(at) = canon(w, at) else { return false };
     let mat = w.get(at);
     let Some(burn) = t.get(mat).burn else { return false };
     if s.fire.voxels.len() >= s.caps.burning || s.fire.contains(at) || is_wet(w, t, at) {
@@ -157,6 +163,9 @@ pub fn ignite(s: &mut CellState, w: &VoxelGrid, t: &MatTable, at: IVec3) -> bool
 
 /// Sets everything on fire that can burn inside a ball (metres). Returns how many voxels.
 pub fn ignite_ball(s: &mut CellState, w: &VoxelGrid, t: &MatTable, center: Vec3, radius: f32) -> usize {
+    if w.info().shape != WorldShape::Flat {
+        return w.ball(center, radius).into_iter().filter(|b| ignite(s, w, t, b.0)).count();
+    }
     let lo = voxel_at(center - radius).max(IVec3::ZERO);
     let hi = voxel_at(center + radius).min(w.size_voxels() - 1);
     let mut lit = 0;
@@ -177,7 +186,8 @@ pub fn ignite_ball(s: &mut CellState, w: &VoxelGrid, t: &MatTable, center: Vec3,
 pub fn douse_ball(s: &mut CellState, center: Vec3, radius: f32) -> usize {
     // Half a voxel more, so that a ball that only touches a burning voxel works too.
     let r = radius + VOXEL_M / 2.0;
-    s.fire.keep(|v, _| voxel_center(v).distance_squared(center) > r * r)
+    let Some(info) = s.fire.info else { return 0 };
+    s.fire.keep(|v, _| info.center(v).distance_squared(center) > r * r)
 }
 
 /// Removes these voxels from the fire list and returns those that burned. The simulation

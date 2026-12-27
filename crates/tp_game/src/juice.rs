@@ -2,11 +2,15 @@
 
 use crate::play::Game;
 use crate::sounds::{Cues, stuff};
-use crate::{Flow, Page, Part, feed::Feed, hands::Hands};
+use crate::{Flow, Page, Part, feed::Feed, hands::Hands, plan};
 use bevy::prelude::*;
-use tp_core::{BodyId, Cause, Mat, VOXEL_M, VoxelGrid, hash01, voxel_at, voxel_center};
+use tp_core::{BodyId, Cause, Mat, VOXEL_M, hash01};
 use tp_render::{Burst, CrumbKind, Crumbs, Glow, GridHandle, GridStyle, VoxelScene};
-use tp_sim::{Event, Sim};
+use tp_sim::tp_adventure::adventure::Event as Life;
+use crate::hud::{name_of, some_of};
+use tp_sim::tp_adventure::vitals::Cause as Harm;
+use tp_sim::tp_contraption::Event as Machine;
+use tp_sim::{Event, Mode, Power, Sim};
 use tp_sound::Sound;
 
 /// Seconds that a line of text stays.
@@ -45,8 +49,26 @@ pub struct Juice {
     /// Texts with the seconds they have left, oldest first.
     pub said: Vec<(String, f32)>,
     pub banner: Banner,
+    /// Texts that mods put into the world: text, place, seconds left.
+    pub signs: Vec<(String, Vec3, f32)>,
+    /// What went into the bag just now: key, count, seconds left. For the screen.
+    pub got: Vec<(String, u32, f32)>,
+    /// 0 to 1: red edges of the screen after a wound.
+    pub hurt: f32,
     made: i32,
     stepped: f32,
+}
+
+/// What each power does, for the moment when it is won and for the list of keys.
+pub fn power_text(p: Power) -> (&'static str, &'static str) {
+    match p {
+        Power::Rope => ("Rope of the Meadow", "It pulls you to the place you look at, or a light piece to you."),
+        Power::WindHorn => ("Wind Horn of the Dunes", "It blows loose things, creatures and fire away."),
+        Power::GreenHand => ("Green Hand of the Jungle", "A tree grows where you point."),
+        Power::FrostBreath => ("Frost Breath", "Water and sea in front of you turn to ice."),
+        Power::SeaLung => ("Sea Lung of the Lagoon", "You never run out of breath and swim fast. It always works."),
+        Power::QuakeHammer => ("Quake Hammer of the Ashland", "One blow breaks a deep hole."),
+    }
 }
 
 impl Juice {
@@ -113,7 +135,8 @@ fn react(
     // Behind the title only pictures, no words and sounds.
     let title = !game.started;
     let color = |m: Mat| sim.mats().get(m).color_a;
-    let up = sim.player().down.up();
+    let up = sim.player().up;
+    let info = sim.world().info();
     let mut burst = |kind, at, radius, color, count: f32, speed| {
         crumbs.burst(Burst { kind, at, radius, color, count: count.max(1.0) as u32, speed });
     };
@@ -226,26 +249,89 @@ fn react(
                     j.flash(at, [6.0, 3.0, 1.2], 60.0, 3.0);
                 }
                 let s = game.seconds() as u32;
+                let (all, up) = (sim.hearts().len(), sim.hearts().iter().filter(|h| h.raised).count());
+                let next = if all > 1 && up < all {
+                    format!("Hearts raised: {up} of {all}. The next one waits in another land.")
+                } else {
+                    "Keep building. A higher tower beats this one.".into()
+                };
                 j.banner = Banner {
                     title: "The land wakes".into(),
                     text: format!(
-                        "Your tower: {height:.1} m    Time: {}:{:02}    Voxels toppled: {toppled}\nKeep building. A higher tower beats this one.",
+                        "Your tower: {height:.1} m    Time: {}:{:02}    Voxels toppled: {toppled}\n{next}",
                         s / 60,
                         s % 60
                     ),
                     left: 14.0,
                 };
             }
+            Event::PowerGained { power } => {
+                let (name, text) = power_text(*power);
+                hands.power = *power as usize;
+                j.banner.title = name.into();
+                j.banner.text = format!("{text}\nG uses it, Shift + G takes the next one.\n{}", j.banner.text);
+                j.banner.left = 16.0;
+            }
+            Event::PowerUsed { power, at } => {
+                let (kind, tint, name) = match power {
+                    Power::Rope => (CrumbKind::Dust, [235, 210, 150], "throw"),
+                    Power::WindHorn => (CrumbKind::Dust, [235, 235, 225], "air_high"),
+                    Power::GreenHand => (CrumbKind::Chips, [90, 175, 70], "healed"),
+                    Power::FrostBreath => (CrumbKind::Dust, [215, 240, 255], "ice_crack"),
+                    Power::SeaLung => (CrumbKind::Drops, [150, 205, 235], "splash"),
+                    Power::QuakeHammer => (CrumbKind::Dust, [120, 100, 90], "far_rumble"),
+                };
+                burst(kind, *at, 0.8, tint, 60.0, 4.0);
+                if *power == Power::WindHorn {
+                    let way = sim.look();
+                    (1..8).for_each(|k| burst(kind, eye + way * k as f32 * 1.8, 0.5 + k as f32 * 0.25, tint, 12.0, 6.0));
+                }
+                if *power == Power::QuakeHammer {
+                    burst(CrumbKind::Spark, *at, 0.5, [255, 170, 80], 40.0, 8.0);
+                    cues.play_at(Sound::Blast, 0.6, *at, 25.0);
+                    j.shake = j.shake.max(0.9 * felt(*at, eye, 40.0));
+                }
+                cues.play_name(name, 1.0, *at);
+            }
+            Event::CoreAwake => {
+                cues.play(Sound::CoreWakes, 1.0);
+                j.shake = 0.6;
+                j.banner = Banner {
+                    title: "The heart of the world beats".into(),
+                    text: "All six Hearts are raised. The hollow middle of the planet glows.\nDig down, and fall through the world.".into(),
+                    left: 18.0,
+                };
+            }
             Event::Used { fixture, .. } => {
                 if let Some(cell) = sim.fixtures().get(*fixture as usize).and_then(|f| f.cells().first()) {
-                    cues.play_at(Sound::Creak, 0.6, voxel_center(cell.0), 14.0);
+                    cues.play_at(Sound::Creak, 0.6, info.center(cell.0), 14.0);
                 }
             }
             Event::Got { items } => {
                 let names: Vec<&str> =
                     items.iter().map(|i| sim.packs().item(i).map_or(i.as_str(), |d| d.name.as_str())).collect();
-                j.say(format!("You found: {}. Take tool 5 and press F to choose it.", names.join(", ")));
+                let how = if sim.mode() == Mode::Free { " Take tool 5 and press F to choose it." } else { "" };
+                j.say(format!("You found: {}.{how}", names.join(", ")));
                 cues.play(Sound::Place(tp_sound::Stuff::Glass), 0.6);
+            }
+            Event::Life(e) if !title => life(sim, e, eye, j, cues, &mut burst),
+            Event::Machine(e) if !title => machine(e, cues, &mut burst),
+            Event::Sign { text, seconds, at } => match at {
+                Some(at) => {
+                    j.signs.retain(|s| s.1.distance(*at) > 0.1);
+                    j.signs.push((text.clone(), *at, *seconds));
+                    let extra = j.signs.len().saturating_sub(MAX_SIGNS);
+                    j.signs.drain(..extra);
+                }
+                None => {
+                    j.say(text.clone());
+                    if let Some(s) = j.said.last_mut() {
+                        s.1 = seconds.clamp(1.0, 30.0);
+                    }
+                }
+            },
+            Event::Sound { name, at, loudness } if !title => {
+                cues.play_name(name, *loudness, *at);
             }
             Event::Bonk { .. } => {
                 cues.play(Sound::Bonk, 0.9);
@@ -270,20 +356,126 @@ fn react(
         j.stepped += pace * dt;
         if j.stepped > step {
             j.stepped = 0.0;
-            let ground = sim.world().get(voxel_at(p.pos - up * 0.1));
+            let ground = sim.world().get(info.voxel_at(p.pos - up * 0.1));
             if !ground.is_air() {
-                cues.play(Sound::Step(stuff(sim, ground)), 0.16);
+                // The sounds have their loudness built in. Running is louder.
+                cues.play(Sound::Step(stuff(sim, ground)), if pace > 5.5 { 0.9 } else { 0.6 });
             }
         }
     }
 }
+
+const MAX_SIGNS: usize = 8;
+
+type Throw<'a> = dyn FnMut(CrumbKind, Vec3, f32, [u8; 3], f32, f32) + 'a;
+
+/// The adventure: wounds, things for the bag, creatures.
+fn life(sim: &Sim, e: &Life, eye: Vec3, j: &mut Juice, cues: &mut Cues, burst: &mut Throw) {
+    let rules = sim.rules();
+    let at_feet = sim.player().pos;
+    match e {
+        Life::Sound { name, at } => {
+            cues.play_name(name, 1.0, *at);
+        }
+        Life::Got { key, count } => {
+            match j.got.iter_mut().find(|g| g.0 == *key) {
+                Some(g) => (g.1, g.2) = (g.1 + count, GOT_SECONDS),
+                None => j.got.push((key.clone(), *count, GOT_SECONDS)),
+            }
+            let extra = j.got.len().saturating_sub(5);
+            j.got.drain(..extra);
+            cues.play(Sound::PickUp, 0.7);
+        }
+        Life::NoRoom { key, .. } => j.say(format!("Your bag is full. {} lies on the ground.", name_of(rules, key))),
+        Life::Learnt { recipe } => {
+            if let Some(r) = rules.recipe(recipe) {
+                j.say(format!("You know how to make: {}. Press Tab.", name_of(rules, &r.makes)));
+            }
+        }
+        Life::Made { key, count } => {
+            j.say(format!("Ready: {}.", some_of(rules, key, *count)));
+            cues.play(Sound::CraftDone, 0.9);
+        }
+        Life::Blunt { key } => {
+            j.say(format!("{} is blunt. Mend it in the bag (Tab).", name_of(rules, key)));
+            cues.play(Sound::ToolWorn, 1.0);
+        }
+        Life::ShieldBroke => {
+            j.say("Your shield broke.");
+            cues.play(Sound::ShieldBreaks, 1.0);
+        }
+        Life::TorchOut => {
+            j.say("The torch went out.");
+            cues.play_name("torch_out", 1.0, at_feet);
+        }
+        Life::Hurt { cause, amount } => {
+            j.hurt = (j.hurt + 0.25 + amount * 0.02).min(1.0);
+            j.shake = j.shake.max((amount * 0.02).min(0.6));
+            let fell = matches!(cause, Harm::Fall);
+            cues.play(if fell { Sound::FallHurt } else { Sound::Hurt }, 0.8);
+        }
+        Life::Fainted { .. } => {
+            j.hurt = 1.0;
+            cues.play(Sound::Faint, 1.0);
+            j.banner = Banner {
+                title: "You fainted".into(),
+                text: "You wake up where you slept last. The materials you carried lie where you fell.".into(),
+                left: 6.0,
+            };
+        }
+        Life::Woke { .. } => cues.play(Sound::WakeUp, 0.8),
+        Life::Phase { now } => {
+            use tp_sim::tp_adventure::Phase;
+            match now {
+                Phase::Dusk => j.say("The sun goes down. Light and a roof keep you safe."),
+                Phase::Dawn => j.say("The sun comes up."),
+                _ => {}
+            }
+        }
+        Life::Beaten { at, .. } => burst(CrumbKind::Dust, *at, 0.8, [120, 110, 130], 40.0, 2.0),
+        Life::TurnedToStone { id } => {
+            if let Some(c) = sim.adventure().critters.iter().find(|c| c.id == *id) {
+                burst(CrumbKind::Dust, c.motion.pos, 0.9, [150, 148, 140], 50.0, 1.5);
+            }
+        }
+        Life::Chipped { id, voxels, .. } => {
+            if let Some(c) = sim.adventure().critters.iter().find(|c| c.id == *id) {
+                let at = c.motion.pos.lerp(eye, 0.25);
+                burst(CrumbKind::Chips, at, 0.4, [140, 132, 120], (voxels.len() as f32 * 2.0).min(50.0), 2.5);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn machine(e: &Machine, cues: &mut Cues, burst: &mut Throw) {
+    let (name, at) = match e {
+        Machine::Started { at, .. } => ("creak", at),
+        Machine::Parked { at } => ("gate_shut", at),
+        Machine::LetGo { at, .. } | Machine::Broke { at, .. } => {
+            burst(CrumbKind::Spark, *at, 0.3, [255, 210, 120], 16.0, 4.0);
+            ("tool_breaks", at)
+        }
+        Machine::RopeSnapped { at } => ("rope_snap", at),
+        Machine::Grabbed { at } => ("winch", at),
+        Machine::Switched { at, .. } => ("click", at),
+        Machine::OnRails { at } => ("cart_roll", at),
+        Machine::Derailed { at } => {
+            burst(CrumbKind::Spark, *at, 0.4, [255, 210, 120], 24.0, 4.0);
+            ("tool_breaks", at)
+        }
+    };
+    cues.play_name(name, 0.9, *at);
+}
+
+const GOT_SECONDS: f32 = 3.0;
 
 /// Fire on the ground and on falling pieces.
 fn flames(
     sim: &Sim,
     eye: Vec3,
     j: &mut Juice,
-    burst: &mut impl FnMut(CrumbKind, Vec3, f32, [u8; 3], f32, f32),
+    burst: &mut Throw,
     dt: f32,
 ) {
     // Some licks per burning voxel and second, at most 900 per second in all.
@@ -303,13 +495,13 @@ fn flames(
     };
     let burning = sim.burning();
     if !burning.is_empty() {
-        lick(j, burning.len(), &|i| voxel_center(burning[i]));
+        lick(j, burning.len(), &|i| sim.world().info().center(burning[i]));
     }
     let ids: Vec<BodyId> = sim.bodies().ids().collect();
     for id in ids {
         let Some(piece) = sim.bodies().piece(id).filter(|p| !p.burning.is_empty()) else { continue };
         let (pos, rot) = sim.bodies().pose(id);
-        lick(j, piece.burning.len(), &|i| pos + rot * voxel_center(piece.burning[i]));
+        lick(j, piece.burning.len(), &|i| pos + rot * piece.grid.info().center(piece.burning[i]));
     }
 }
 
@@ -318,19 +510,13 @@ fn squash(j: &mut Juice, sim: &Sim, scene: &mut VoxelScene, at: Vec3, mat: Mat, 
     if voxels > 64 || j.squash.len() > 8 {
         return;
     }
-    let corner = (voxel_at(at) >> 2) * 4;
-    let mut g = VoxelGrid::for_voxels(IVec3::splat(4));
-    for b in 0..64 {
-        let v = IVec3::new(b & 3, b >> 4, b >> 2 & 3);
-        if sim.world().get(corner + v) == mat {
-            g.set(v, mat);
-        }
-    }
-    if g.solid_count() == 0 {
-        return;
-    }
+    let info = sim.world().info();
+    let corner = (info.voxel_at(at) >> 2) * 4;
+    let all = (0..64).map(|b| corner + IVec3::new(b & 3, b >> 4, b >> 2 & 3));
+    let mine = all.filter(|v| sim.world().get(*v) == mat).map(|v| (v, mat));
+    let Some((g, place)) = plan::grid_of(info, mine) else { return };
     let grid = scene.add_grid(&g, VOXEL_M);
-    scene.set_pose(grid, tp_core::voxel_corner(corner), Quat::IDENTITY);
+    scene.set_pose(grid, place, Quat::IDENTITY);
     scene.set_style(grid, GridStyle::InHand);
     scene.set_stretch(grid, Vec3::splat(1.1));
     j.squash.push(Squash { grid, age: 0.0 });
@@ -357,6 +543,11 @@ fn fade(
     }
     j.flashes.iter_mut().for_each(|f| f.left -= dt);
     j.flashes.retain(|f| f.left > 0.0);
+    j.hurt = (j.hurt - dt * 0.8).max(0.0);
+    j.got.iter_mut().for_each(|g| g.2 -= dt);
+    j.got.retain(|g| g.2 > 0.0);
+    j.signs.iter_mut().for_each(|s| s.2 -= dt);
+    j.signs.retain(|s| s.2 > 0.0);
     j.said.iter_mut().for_each(|s| s.1 -= dt);
     j.said.retain(|s| s.1 > 0.0);
     j.banner.left = (j.banner.left - dt).max(0.0);

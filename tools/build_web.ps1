@@ -1,8 +1,9 @@
 # Builds the browser version into web/pkg. Start it from any folder:
 #   pwsh tools/build_web.ps1            builds
 #   pwsh tools/build_web.ps1 -Zip       builds and packs web/ into target/topplestone-web.zip
+#   pwsh tools/build_web.ps1 -Folder target/mine   uses another build folder than target/bevy
 # Needs the Rust target wasm32-unknown-unknown and the program wasm-bindgen in the version of Cargo.toml.
-param([switch]$Zip)
+param([switch]$Zip, [string]$Folder = 'target/bevy', [int]$Jobs = 3)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $mostMB = 15
@@ -15,7 +16,7 @@ if ($have -ne $want) { throw "wasm-bindgen is $have, but Cargo.toml needs $want.
 
 $oldTarget = $env:CARGO_TARGET_DIR
 $oldFlags = $env:RUSTFLAGS
-$env:CARGO_TARGET_DIR = "$root/target/bevy"
+$env:CARGO_TARGET_DIR = "$root/$Folder"
 # Error texts contain the names of source files. Without this the folder and the name of the person
 # who builds the game would be readable in the published file.
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
@@ -23,10 +24,10 @@ $rustHome = (rustc --print sysroot).Trim()
 $env:RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$rustHome=rust --remap-path-prefix=$root=topplestone"
 Push-Location $root
 try {
-    cargo build --locked -p tp_game --profile wasm-release --target wasm32-unknown-unknown
+    cargo build --locked -p tp_game --profile wasm-release --target wasm32-unknown-unknown -j $Jobs
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     & $tool.Source --target web --remove-name-section --remove-producers-section --no-typescript `
-        --out-dir "$root/web/pkg" "$root/target/bevy/wasm32-unknown-unknown/wasm-release/tp_game.wasm"
+        --out-dir "$root/web/pkg" "$root/$Folder/wasm32-unknown-unknown/wasm-release/tp_game.wasm"
     if ($LASTEXITCODE -ne 0) { throw 'wasm-bindgen failed' }
 } finally {
     Pop-Location

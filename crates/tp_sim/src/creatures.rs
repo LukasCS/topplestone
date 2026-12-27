@@ -13,17 +13,23 @@ const RAM_PUSH: f32 = 7.0;
 /// Newton seconds that a ram gives to loose pieces in front.
 const RAM_BODIES: f32 = 1500.0;
 
-/// The box of a walker, lowest and highest corner.
+/// A box along the axes of the world around a walker, lowest and highest corner.
 pub(crate) fn walker_box(b: &Walker) -> (Vec3, Vec3) {
-    let up = b.down.up();
-    let half = (Vec3::ONE - up.abs()) * (b.width * 0.5);
-    let head = b.pos + up * b.height;
-    (b.pos.min(head) - half, b.pos.max(head) + half)
+    let half = b.width * 0.5;
+    let [x, z] = tp_core::sides_of(b.up);
+    let reach = (x.abs() + z.abs()) * half;
+    let head = b.pos + b.up * b.height;
+    (b.pos.min(head) - reach, b.pos.max(head) + reach)
 }
 
 /// Distance at which a ray enters the box of a walker, if it does before `max`.
 pub(crate) fn ray_meets(b: &Walker, from: Vec3, dir: Vec3, max: f32) -> Option<f32> {
-    let (lo, hi) = walker_box(b);
+    // Seen from the walker, his box stands straight.
+    let [x, z] = tp_core::sides_of(b.up);
+    let seen = |v: Vec3| Vec3::new(v.dot(x), v.dot(b.up), v.dot(z));
+    let (from, dir) = (seen(from - b.pos), seen(dir));
+    let half = b.width * 0.5;
+    let (lo, hi) = (Vec3::new(-half, 0.0, -half), Vec3::new(half, b.height, half));
     let (mut near, mut far) = (0.0f32, max);
     for a in 0..3 {
         if dir[a].abs() < 1e-6 {
@@ -60,6 +66,7 @@ impl Sim {
         }
         let mat = self.packs.mats.find("core:stone").unwrap_or(Mat::RUBBLE);
         out.small(Event::Hit { at, mat, energy: 0.0 });
+        self.life.tame_was_hit(number);
         self.impact.hurt.push((number, self.player.pos));
     }
 
@@ -85,6 +92,17 @@ impl Sim {
             if self.held_beast() != Some(b.number) {
                 self.bodies.push_walker(i + 1, &self.world, &self.packs.mats, &mut b.walker);
             }
+            // A tame one listens to its friend instead of its own mind.
+            let order = self.life.order_for(&self.world, &self.packs.mats, b, self.player.pos);
+            if let Some(wish) = order {
+                let up = b.walker.up;
+                b.facing = tp_adventure::level(wish, up).normalize_or(b.facing);
+                b.home = b.walker.pos;
+                b.walker.jump = b.walker.bumped > 0.5 && b.walker.on_ground;
+                tp_physics::move_box(&self.world, &self.packs.mats, &mut b.walker, wish, crate::STEP);
+                b.walked += tp_adventure::level(b.walker.vel, up).length() * crate::STEP;
+                continue;
+            }
             let deed = b.step(
                 def,
                 &self.world,
@@ -95,8 +113,9 @@ impl Sim {
                 self.cfg.seed,
             );
             if b.runs_into(&self.player) {
-                let push = b.facing * RAM_PUSH + b.walker.down.up() * 3.5;
+                let push = b.facing * RAM_PUSH + b.walker.up * 3.5;
                 b.stun(def);
+                self.hurt_by_beast(b.facing);
                 self.bonk(push, out);
             }
             if let Some(crush) = deed.crush {
@@ -112,9 +131,9 @@ impl Sim {
         let plan = tp_break::crush(&self.world, &self.packs.mats, crush);
         e.apply(&mut self.world, &plan);
         self.noises.push(crush.at);
-        let mat = self.world.get(tp_core::voxel_at(crush.at + facing * 0.5));
+        let mat = self.world.get(self.world.info().voxel_at(crush.at + facing * 0.5));
         out.events.push(Event::Hit { at: crush.at, mat, energy: 5000.0 });
-        if let Some((at, mat, voxels)) = Sim::describe(olds(&e.changes)) {
+        if let Some((at, mat, voxels)) = self.describe(olds(&e.changes)) {
             out.events.push(Event::Broke { at, mat, voxels });
             self.goal.toppled += voxels as u64;
             self.impact.remember(crush.at, 3.0, Cause::Impact, self.steps);

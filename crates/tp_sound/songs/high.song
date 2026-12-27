@@ -1,0 +1,43 @@
+-- From here one sees that the world is a ball. The main tune, very slow and very far away.
+song   Thin Air
+when   high
+tempo  54
+beats  4
+trim   1.2
+end    slow
+
+part tune   = glass, loud 0.67, side 0.1, layer tune, room 0.85
+part choir  = choir, loud 0.082, from G3, room 0.8
+part strings = strings, loud 0.076, side 0.3, from D4, room 0.7
+part deep   = bass, loud 0.24, from E2, room 0.3
+part harp   = harp, loud 0.17, side -0.5, from G4, layer glow, room 0.8
+part bell   = bell, loud 0.20, side 0.55, from G4, hearts 3, room 0.8
+part drum  = drum, loud 1.56, from C2, layer drums, room 0.4
+part low   = cello, loud 0.52, from E2, layer drums
+part brass = horn, loud 0.47, side 0.2, from E3, layer power, room 0.5
+
+section A
+chords | G | G | D/F# | D/F# | Em7 | Em7 | Cadd9 | Cadd9 |
+tune   | D5:2 G5:2 | B5:4 | A5:4 | .:4 | E5:2 G5:2 | B5:2 D6:2 | E6:4 | .:4 |
+choir  | *:4 |
+strings | .:4 | .:4 | *:4 | *:4 |
+deep   | b:4 | _:4 |
+harp   | .:4 | .:4 | .:4 | 1 3 4 5 |
+bell   | 1:4 | .:4 |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+section B
+chords | G/B | C | Am7 | D | G | Cadd9 | G | G |
+tune   | D6:2 B5:2 | G5:4 | C6 B5 A5 G5 | A5:4 | D5:2 G5:2 | D5:4 | G5:4 | .:4 |
+choir  | *:4 |
+strings | *:4 |
+deep   | b:4 |
+harp   | .:4 | 1 3 4 5 | .:4 | .:4 | .:4 | 1 3 4 5 | .:4 | .:4 |
+bell   | .:4 | 1:4 |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+play A B

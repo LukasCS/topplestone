@@ -184,6 +184,11 @@ impl PackSet {
         load::load(&builtin::files(), None)
     }
 
+    /// The files of these packs, for readers of other things that packs can hold.
+    pub fn builtin_files() -> Vec<PackFile> {
+        builtin::files()
+    }
+
     pub fn item(&self, key: &str) -> Option<&ItemDef> {
         self.items.iter().find(|i| i.key == key)
     }

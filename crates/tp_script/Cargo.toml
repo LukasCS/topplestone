@@ -1,0 +1,22 @@
+[package]
+name = "tp_script"
+description = "Mod scripts for Topplestone: WASM modules that can never harm the game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+toml.workspace = true
+# All standard features but the text form of WASM and 64 bit memory.
+wasmi = { version = "=2.0.6", default-features = false, features = [
+    "std", "stable", "validate", "auto-dispatch",
+] }
+
+[dev-dependencies]
+# Tests write hostile modules as text.
+wat = "=1.253.0"
+# Only to compare our reader of .vox files with another one.
+dot_vox = "=5.2.0"

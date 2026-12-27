@@ -1,0 +1,20 @@
+-- The Heart fell. The last chord stays open: try again.
+song   Not Yet
+when   failed
+tempo  66
+beats  4
+end    slow
+
+part tune  = piano, loud 0.77, side 0.1, layer tune, room 0.6
+part cello = cello, loud 0.36, side -0.2, room 0.5
+part pad   = strings, loud 0.12, from E3, room 0.6
+part bass  = bass, loud 0.34, from E2, room 0.1
+
+section A
+chords | Em | C | Am7 | Dsus4 D | D |
+tune   | B4 G4 E4:2 | G4:2 E4:2 | A4:2 G4 E4 | G4:2 F#4:2 | .:4 |
+cello  | E3:4 | G3:4 | C4:2 A3:2 | A3:4 | _:4 |
+pad    | *:4 | *:4 | *:4 | *:2 *:2 | *:4 |
+bass   | b:4 | b:4 | b:4 | b:4 | b:4 |
+
+play A

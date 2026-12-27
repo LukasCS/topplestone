@@ -1,0 +1,24 @@
+-- The sun comes over the edge of the ball.
+song   First Light
+when   dawn
+tempo  72
+beats  4
+end    slow
+
+part tune  = flute, loud 0.80, side 0.1, layer tune, room 0.6
+part harp  = harp, loud 0.34, side -0.3, from G3, room 0.5
+part pad   = strings, loud 0.14, from G3, room 0.6
+part horn  = horn, loud 0.31, side 0.3, room 0.6
+part bass  = bass, loud 0.36, from E2, room 0.1
+part glass = glass, loud 0.48, side 0.5, room 0.8
+
+section A
+chords | Em | Cadd9 | D | G | G |
+tune   | .:4 | E4 G4 D5:2 | A4 D5 F#5:2 | G5:4 | _:4 |
+harp /0.5 | 1 3 4 5 6 5 4 3 | 1 2 3 4 5 6 7 8 | 1 2 3 4 5 6 7 8 | 1 3 4 5 6 7 8 9 | 1:4 |
+pad    | .:4 | *:4 | *:4 | *:4 | _:4 |
+horn   | .:4 | G3:4 | A3:2 D4:2 | B3:4 | _:4 |
+bass   | b:4 | b:4 | b:4 | b:4 | _:4 |
+glass  | . . B5 . | .:4 | .:4 | . D6 G6 . | .:4 |
+
+play A

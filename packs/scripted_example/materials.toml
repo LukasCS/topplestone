@@ -1,0 +1,46 @@
+# The parts of a beanstalk. The script in the folder `script` puts them together.
+
+[[material]]
+key = "stalk"
+color_a = "#5f8f3a"
+color_b = "#527f33"
+density = 450
+toughness = 22
+reach = 10
+grip = 1
+sound = "wood"
+burn = { seconds = 14, catch = 0.05 }
+
+[[material]]
+key = "leaf"
+color_a = "#7fbf4f"
+color_b = "#6fae45"
+density = 120
+toughness = 4
+reach = 6
+grip = 1
+sound = "soft"
+burn = { seconds = 4, catch = 0.15 }
+
+# Press "use" on a pod and it begins to glow.
+[[material]]
+key = "pod"
+color_a = "#c9a94a"
+color_b = "#b8983f"
+density = 300
+toughness = 8
+reach = 4
+grip = 1
+sound = "wood"
+burn = { seconds = 6, catch = 0.1 }
+
+[[material]]
+key = "glow_pod"
+color_a = "#ffd86b"
+color_b = "#ffc94f"
+glow = 0.9
+density = 300
+toughness = 8
+reach = 4
+grip = 1
+sound = "glass"

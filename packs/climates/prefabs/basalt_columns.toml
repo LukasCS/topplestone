@@ -1,0 +1,31 @@
+# Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [1, 2, 1]
+
+[[box]]
+min = [0, 0, 0]
+size = [3, 16, 3]
+mat = "basalt"
+[[box]]
+min = [3, 0, 0]
+size = [3, 11, 3]
+mat = "basalt"
+[[box]]
+min = [-3, 0, 1]
+size = [3, 13, 3]
+mat = "basalt"
+[[box]]
+min = [0, 0, 3]
+size = [3, 9, 3]
+mat = "basalt"
+[[box]]
+min = [1, 0, -3]
+size = [3, 7, 3]
+mat = "basalt"
+[[box]]
+min = [4, 0, 3]
+size = [3, 5, 3]
+mat = "basalt"
+[[box]]
+min = [-3, 0, -2]
+size = [3, 5, 3]
+mat = "basalt"

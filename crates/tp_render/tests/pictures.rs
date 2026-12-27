@@ -11,7 +11,7 @@ const W: u32 = 320;
 const H: u32 = 180;
 
 fn draw(s: &mut Studio, eye: Vec3, at: Vec3) -> Picture {
-    let shot = Shot { width: W, height: H, eye, look_at: at, view_degrees: 60.0, warm_up: 6 };
+    let shot = Shot { width: W, height: H, eye, look_at: at, view_degrees: 60.0, warm_up: 6, ..Shot::default() };
     s.draw(&shot, |_| {}).expect("a picture")
 }
 

@@ -26,6 +26,8 @@ pub enum Model {
     Jar { cold: bool },
     Torch,
     Bucket,
+    /// The tool for machines.
+    Wheel,
 }
 
 /// A material by name. Packs can be broken or changed, so there is always an answer.
@@ -33,7 +35,7 @@ pub fn mat(t: &MatTable, name: &str) -> Mat {
     t.find(name).unwrap_or(Mat::RUBBLE)
 }
 
-fn boxes(size: [i32; 3], list: &[([i32; 3], [i32; 3], Mat)]) -> VoxelGrid {
+pub fn boxes(size: [i32; 3], list: &[([i32; 3], [i32; 3], Mat)]) -> VoxelGrid {
     let mut g = VoxelGrid::for_voxels(IVec3::from_array(size));
     for &(lo, hi, m) in list {
         g.fill_box(IVec3::from_array(lo), IVec3::from_array(hi), m);
@@ -156,6 +158,36 @@ impl Model {
                 at: Vec3::new(0.34, -0.36, -0.60),
                 turn: turn(10.0, -16.0, -8.0),
             },
+            Model::Wheel => {
+                // A cog with spokes on a short axle.
+                let mut g = VoxelGrid::for_voxels(IVec3::new(4, 15, 15));
+                for y in 0..15 {
+                    for z in 0..15 {
+                        let p = Vec3::new(0.0, y as f32 - 7.0, z as f32 - 7.0);
+                        let far = p.length();
+                        let tooth = (p.y.atan2(p.z) * 8.0 / std::f32::consts::TAU).rem_euclid(1.0) < 0.5;
+                        let spoke = p.y.abs() < 1.0 || p.z.abs() < 1.0;
+                        let m = if far < 1.6 {
+                            copper
+                        } else if (4.4..6.2).contains(&far) || far < 7.6 && far >= 6.2 && tooth {
+                            iron
+                        } else if far < 4.4 && spoke {
+                            oak
+                        } else {
+                            continue;
+                        };
+                        let thick = if far < 1.6 { (0, 4) } else { (1, 3) };
+                        g.fill_box(IVec3::new(thick.0, y, z), IVec3::new(thick.1, y + 1, z + 1), m);
+                    }
+                }
+                Held {
+                    grid: g,
+                    voxel_m: 0.022,
+                    grip: Vec3::new(2.0, 5.0, 7.5),
+                    at: Vec3::new(0.36, -0.28, -0.64),
+                    turn: turn(52.0, 0.0, 8.0),
+                }
+            }
             Model::Bucket => Held {
                 grid: boxes(
                     [10, 13, 10],

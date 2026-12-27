@@ -1,0 +1,5 @@
+id = "contraptions"
+name = "Contraptions"
+version = "1.0.0"
+game = "0.1"
+needs = ["core"]

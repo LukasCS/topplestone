@@ -1,0 +1,30 @@
+[package]
+name = "tp_adventure"
+description = "Adventure rules of Topplestone: bag, crafting, tools, health, fights, day and night, creatures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Joins the rules to the voxel grid and the pack reader of the game. Without it this crate
+# needs nothing of the engine.
+joined = ["dep:tp_core", "dep:tp_data"]
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+toml.workspace = true
+tp_core = { workspace = true, optional = true }
+tp_data = { workspace = true, optional = true }
+
+[dev-dependencies]
+postcard.workspace = true
+
+[[example]]
+name = "bodies"
+required-features = ["joined"]
+
+[[test]]
+name = "joined"
+required-features = ["joined"]

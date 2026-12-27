@@ -1,7 +1,7 @@
 //! Taking and giving water in portions.
 
 use crate::CellState;
-use crate::flow::FACES;
+use crate::flow::{FACES, canon};
 use glam::IVec3;
 use std::collections::{HashSet, VecDeque};
 use tp_core::{Edits, Mat, MatKind, MatTable, VoxelGrid};
@@ -14,16 +14,17 @@ const FAR: u32 = 12;
 
 /// Visits voxels from `at` through everything `open`, nearest first, until `f` says stop.
 fn spread(w: &VoxelGrid, at: IVec3, open: impl Fn(IVec3) -> bool, mut f: impl FnMut(IVec3) -> bool) {
+    let Some(at) = canon(w, at) else { return };
     let mut seen = HashSet::from([at]);
     let mut queue = VecDeque::from([(at, 0)]);
     while let Some((v, far)) = queue.pop_front() {
-        if !w.contains(v) || !open(v) {
+        if !open(v) {
             continue;
         }
         if !f(v) {
             return;
         }
-        for n in FACES.map(|o| v + o) {
+        for n in FACES.iter().filter_map(|o| canon(w, v + o)) {
             if far < FAR && seen.insert(n) {
                 queue.push_back((n, far + 1));
             }

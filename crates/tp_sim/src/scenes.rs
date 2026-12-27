@@ -15,15 +15,19 @@ pub struct Robot {
     pub worst_ms: f64,
     /// Which step that was (`Sim::steps`).
     pub worst_step: u64,
+    /// Every step so far that took longer than [`Robot::SLOW_MS`]: its number and milliseconds.
+    pub slow: Vec<(u64, f64)>,
 }
 
 impl Robot {
+    pub const SLOW_MS: f64 = 5.0;
+
     pub fn new(cfg: SimConfig, packs: PackSet) -> Robot {
         Robot::with(Sim::new(cfg, packs))
     }
 
     pub fn with(sim: Sim) -> Robot {
-        Robot { sim, out: StepOut::default(), events: Vec::new(), worst_ms: 0.0, worst_step: 0 }
+        Robot { sim, out: StepOut::default(), events: Vec::new(), worst_ms: 0.0, worst_step: 0, slow: Vec::new() }
     }
 
     /// One step with these commands.
@@ -36,6 +40,9 @@ impl Robot {
             let ms = start.elapsed().as_secs_f64() * 1000.0;
             if ms > self.worst_ms {
                 (self.worst_ms, self.worst_step) = (ms, self.sim.steps());
+            }
+            if ms > Self::SLOW_MS {
+                self.slow.push((self.sim.steps(), ms));
             }
         }
         self.events.extend(self.out.events.iter().cloned());
@@ -67,7 +74,7 @@ impl Robot {
     }
 
     pub fn up(&self) -> Vec3 {
-        self.sim.player().down.up()
+        self.sim.player().up
     }
 
     pub fn look_at(&mut self, p: Vec3) {

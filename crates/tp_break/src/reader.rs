@@ -1,3 +1,4 @@
+use crate::near::Near;
 use glam::IVec3;
 use tp_core::{Brick, Mat, MatKind, MatTable, VoxelGrid};
 
@@ -11,7 +12,7 @@ const ANCHOR: u8 = 3;
 pub struct Cell {
     pub solid: u64,
     pub grain: u64,
-    /// Bedrock: the ground that holds everything.
+    /// The ground that holds everything: bedrock on the island, the lowest block of the planet.
     pub anchor: u64,
 }
 
@@ -35,7 +36,10 @@ impl Cell {
 pub struct Reader<'a> {
     pub w: &'a VoxelGrid,
     pub t: &'a MatTable,
+    pub near: Near,
     class: [u8; 256],
+    /// Blocks below this height hold everything although they can be broken.
+    anchors: i32,
 }
 
 impl<'a> Reader<'a> {
@@ -46,7 +50,8 @@ impl<'a> Reader<'a> {
             (_, MatKind::Grain) => GRAIN,
             _ => NOTHING,
         });
-        Reader { w, t, class }
+        let anchors = w.info().is_planet() as i32;
+        Reader { w, t, near: Near::of(w.info()), class, anchors }
     }
 
     pub fn is_solid(&self, m: Mat) -> bool {
@@ -57,9 +62,18 @@ impl<'a> Reader<'a> {
         self.class[m.0 as usize] == GRAIN
     }
 
+    /// The leaf needs a true address. What lies beside a face of the planet reads as empty.
+    #[inline]
     pub fn cell(&self, leaf: IVec3) -> Cell {
-        let Some(i) = self.w.brick_index(leaf >> 1) else { return Cell::default() };
-        let d = match self.w.brick(i) {
+        let mut c = self.contents(leaf);
+        if leaf.y < self.anchors {
+            c.anchor = c.solid;
+        }
+        c
+    }
+
+    fn contents(&self, leaf: IVec3) -> Cell {
+        let d = match self.w.brick_at(leaf >> 1) {
             Brick::Uniform(m) => return Cell::all(self.class[m.0 as usize], u64::MAX),
             Brick::Dense(d) => d,
         };
@@ -114,7 +128,7 @@ impl<'a> Reader<'a> {
 
     /// The material of the whole leaf, if its brick has only one.
     pub fn uniform(&self, leaf: IVec3) -> Option<Mat> {
-        match self.w.brick(self.w.brick_index(leaf >> 1)?) {
+        match self.w.brick_at(leaf >> 1) {
             Brick::Uniform(m) => Some(*m),
             Brick::Dense(_) => None,
         }

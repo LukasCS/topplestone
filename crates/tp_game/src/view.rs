@@ -6,11 +6,13 @@ use crate::juice::Juice;
 use crate::models::{Held, Model};
 use crate::play::Game;
 use crate::settings::Settings;
-use crate::{Flow, Page, Part, feed, plan};
+use crate::work::{self, Work};
+use crate::{Flow, Page, Part, feed, plan, things};
 use bevy::prelude::*;
-use tp_core::{BlockShape, Mat, SupportView, VOXEL_M, VoxelGrid, voxel_center};
-use tp_render::{Glow, GridHandle, GridStyle, Look, VoxelScene, Wave};
-use tp_sim::{HeartState, Sim};
+use tp_core::{BlockShape, Mat, SupportView, VOXEL_M, VoxelGrid, sides_of};
+use tp_render::{Crumbs, Glow, GridHandle, GridStyle, Look, VoxelScene, Wave};
+use tp_sim::tp_adventure::level;
+use tp_sim::{HeartState, Mode, Sim};
 
 /// The place and direction that the player sees from. In the window it is also the camera.
 #[derive(Component, Default)]
@@ -41,10 +43,20 @@ struct Ghost {
     world: u64,
 }
 
+/// What is in the hand: a tool of free building, or a thing of the bag.
+#[derive(Clone, Debug, PartialEq)]
+enum InHand {
+    Tool(Model),
+    Thing(String),
+}
+
 #[derive(Resource, Default)]
 pub struct View {
-    held: Option<(Model, Held, GridHandle)>,
+    held: Option<(InHand, Held, GridHandle)>,
+    shield: Option<(String, Held, GridHandle)>,
     ghost: Option<Ghost>,
+    /// Preview of a machine part or a whole building, and whether it fits.
+    machine: Option<(Vec<(IVec3, Mat)>, bool)>,
     bands: Vec<(usize, GridHandle)>,
     /// Blocks of the preview that would fall, of all its blocks.
     pub would_fall: (usize, usize),
@@ -59,12 +71,59 @@ impl View {
         if let Some(h) = self.held.take() {
             scene.remove_grid(h.2);
         }
+        if let Some(h) = self.shield.take() {
+            scene.remove_grid(h.2);
+        }
         self.bands.drain(..).for_each(|b| scene.remove_grid(b.1));
         *self = View::default();
     }
 
     pub fn shows_preview(&self) -> bool {
         !self.bands.is_empty()
+    }
+
+    /// The machine that would be built does not fit here.
+    pub fn no_room(&self) -> bool {
+        self.machine.as_ref().is_some_and(|m| !m.1)
+    }
+
+    fn no_preview(&mut self, scene: &mut VoxelScene) {
+        self.bands.drain(..).for_each(|b| scene.remove_grid(b.1));
+        (self.ghost, self.machine) = (None, None);
+        self.would_fall = (0, 0);
+    }
+
+    /// Shows these grids, one for each colour of `BANDS`. One that stays is only filled again,
+    /// so nothing blinks.
+    fn show(&mut self, scene: &mut VoxelScene, grids: [Option<(VoxelGrid, Vec3)>; 4]) {
+        for (n, g) in grids.into_iter().enumerate() {
+            let i = self.bands.iter().position(|b| b.0 == n);
+            match (g, i) {
+                (Some((g, at)), i) => {
+                    let h = match i {
+                        // On the planet every grid is bent for its own place.
+                        Some(i) if !matches!(g.info().shape, tp_core::WorldShape::Patch(_)) => {
+                            scene.update_grid(self.bands[i].1, &g);
+                            self.bands[i].1
+                        }
+                        Some(i) => {
+                            scene.remove_grid(self.bands[i].1);
+                            self.bands[i].1 = scene.add_grid(&g, VOXEL_M);
+                            self.bands[i].1
+                        }
+                        None => {
+                            let h = scene.add_grid(&g, VOXEL_M);
+                            self.bands.push((n, h));
+                            h
+                        }
+                    };
+                    scene.set_style(h, GridStyle::Ghost { color: BANDS[n].1, alpha: BANDS[n].2 });
+                    scene.set_pose(h, at, Quat::IDENTITY);
+                }
+                (None, Some(i)) => scene.remove_grid(self.bands.remove(i).1),
+                (None, None) => {}
+            }
+        }
     }
 }
 
@@ -85,7 +144,7 @@ fn camera(
 ) {
     let Some(game) = game else { return };
     let sim = &game.sim;
-    let up = sim.player().down.up();
+    let up = sim.player().up;
     let now = time.elapsed_secs();
     let (at, look, roll) = if game.started {
         let eye = feed.eye(game.between());
@@ -101,6 +160,7 @@ fn camera(
         let (at, middle) = title_eye(sim, now, &mut view, time.delta_secs());
         (at, (middle - at).normalize(), 0.0)
     };
+    let up = if game.started { up } else { sim.world().info().up_at(at) };
     for (mut t, projection) in &mut eyes {
         *t = Transform::from_translation(at).looking_to(look, up);
         t.rotate_axis(Dir3::new(look).unwrap_or(Dir3::NEG_Z), roll);
@@ -120,20 +180,38 @@ fn camera(
 
 /// Behind the title the view circles slowly around the island, above hills and trees.
 fn title_eye(sim: &Sim, now: f32, view: &mut View, dt: f32) -> (Vec3, Vec3) {
-    let marks = sim.landmarks();
-    let down = sim.player().down;
-    let (up, [a, b]) = (down.up(), down.sides().map(|s| s.as_vec3()));
-    let stone = marks.stones.first().map_or(marks.hearth, |s| voxel_center((s.min + s.max) / 2));
+    let (marks, info) = (sim.landmarks(), sim.world().info());
+    if info.is_planet() {
+        return planet_eye(sim, now);
+    }
+    let up = info.up_at(marks.hearth);
+    let [a, b] = sides_of(up);
+    let stone = marks.stones.first().map_or(marks.hearth, |s| stone_middle(sim, s));
     let middle = marks.hearth.lerp(stone, 0.6) + up * 2.0;
     let far = marks.hearth.distance(stone).clamp(25.0, 90.0) * 0.85;
     let angle = 0.6 + now * 0.035;
     let level = middle + (a * angle.cos() + b * angle.sin()) * far;
     let sky = level + up * 60.0;
-    let ground = sim.world().raycast(sim.mats(), sky, -up, 120.0).map_or(0.0, |h| down.height(sky) - h.distance);
-    let want = (ground + 5.0).max(down.height(marks.hearth) + 9.0);
+    let ground = sim.world().raycast(sim.mats(), sky, -up, 120.0).map_or(0.0, |h| info.height(sky) - h.distance);
+    let want = (ground + 5.0).max(info.height(marks.hearth) + 9.0);
     let high = view.title_height.get_or_insert(want);
     *high += (want - *high) * (dt * 0.8).min(1.0);
-    (level + up * (*high - down.height(level)), middle)
+    (level + up * (*high - info.height(level)), middle)
+}
+
+/// The whole planet from space. It turns slowly, the start of the game comes first.
+fn planet_eye(sim: &Sim, now: f32) -> (Vec3, Vec3) {
+    let home = sim.landmarks().hearth;
+    let far = home.length() * 2.35;
+    let start = home.normalize_or(Vec3::Y);
+    let axis = level(Vec3::new(0.3, 1.0, 0.2), start).normalize_or(Vec3::X);
+    let way = Quat::from_axis_angle(axis, 0.35 + now * 0.03) * start;
+    (way * far, Vec3::ZERO)
+}
+
+/// Middle of a Topplestone.
+pub fn stone_middle(sim: &Sim, s: &tp_sim::tp_worldgen::Stone) -> Vec3 {
+    sim.world().info().center((s.min + s.max) / 2)
 }
 
 fn held_tool(
@@ -149,8 +227,11 @@ fn held_tool(
     let Some(game) = game else { return };
     let sim = &game.sim;
     let carries = sim.held().is_some() || sim.held_beast().is_some();
+    let away = !game.started || carries || flow.page == Page::Title;
     let want = match hands.tool {
-        _ if !game.started || carries || flow.page == Page::Title => None,
+        _ if away => None,
+        Tool::Machines => Some(Model::Wheel),
+        Tool::Thing => None,
         Tool::Hand => Some(Model::Hand),
         Tool::Pick => Some(Model::Pick),
         Tool::Builder => {
@@ -162,21 +243,59 @@ fn held_tool(
         Tool::Torch => Some(Model::Torch),
         Tool::Bucket => Some(Model::Bucket),
     };
-    if view.held.as_ref().map(|h| h.0) != want {
+    let mut want = want.map(InHand::Tool);
+    if hands.tool == Tool::Thing && !away {
+        let thing = sim.adventure().held().map(|s| s.key.clone());
+        want = Some(thing.map_or(InHand::Tool(Model::Hand), InHand::Thing));
+    }
+    if view.held.as_ref().map(|h| &h.0) != want.as_ref() {
         if let Some(h) = view.held.take() {
             scene.remove_grid(h.2);
         }
-        if let Some(model) = want {
-            let held = model.build(sim.mats());
+        if let Some(what) = want {
+            let held = match &what {
+                InHand::Tool(m) => m.build(sim.mats()),
+                InHand::Thing(key) => things::model(key, sim.rules(), sim.mats()),
+            };
             let grid = scene.add_grid(&held.grid, held.voxel_m * CLOSE);
             scene.set_style(grid, GridStyle::InHand);
-            view.held = Some((model, held, grid));
+            view.held = Some((what, held, grid));
         }
     }
-    let (Some((model, held, grid)), Some(eye)) = (&view.held, eyes.iter().next()) else { return };
-    let (turn, at) = held_pose(*model, held, hands.swing, hands.walked, time.elapsed_secs(), juice.fallen);
-    let corner = at - turn * (held.grip * held.voxel_m);
-    scene.set_pose(*grid, eye.translation + eye.rotation * (corner * CLOSE), eye.rotation * turn);
+    let shield = sim.adventure().shield.as_ref().map(|s| s.key.clone());
+    let shield = shield.filter(|_| !away && sim.mode() == Mode::Adventure);
+    if view.shield.as_ref().map(|s| &s.0) != shield.as_ref() {
+        if let Some(h) = view.shield.take() {
+            scene.remove_grid(h.2);
+        }
+        if let Some(key) = shield {
+            let held = things::model(&key, sim.rules(), sim.mats());
+            let grid = scene.add_grid(&held.grid, held.voxel_m * CLOSE);
+            scene.set_style(grid, GridStyle::InHand);
+            view.shield = Some((key, held, grid));
+        }
+    }
+    let Some(eye) = eyes.iter().next() else { return };
+    let mut put = |held: &Held, grid: GridHandle, turn: Quat, at: Vec3| {
+        let corner = at - turn * (held.grip * held.voxel_m);
+        scene.set_pose(grid, eye.translation + eye.rotation * (corner * CLOSE), eye.rotation * turn);
+    };
+    let now = time.elapsed_secs();
+    if let Some((what, held, grid)) = &view.held {
+        // Tools with a handle are swung like the pick.
+        let model = match what {
+            InHand::Tool(m) => *m,
+            InHand::Thing(key) if sim.rules().tools.contains_key(key) => Model::Pick,
+            InHand::Thing(_) => Model::Torch,
+        };
+        let (turn, at) = held_pose(model, held, hands.swing, hands.walked, now, juice.fallen);
+        put(held, *grid, turn, at);
+    }
+    if let Some((_, held, grid)) = &view.shield {
+        // On the left arm, and it stays still during a blow.
+        let (turn, at) = held_pose(Model::Torch, held, 0.0, hands.walked, now, juice.fallen);
+        put(held, *grid, turn, Vec3::new(-0.46, at.y - 0.06, at.z - 0.04));
+    }
 }
 
 /// Turn and place of the grip in the space of the eye, with the movement of a blow.
@@ -191,6 +310,7 @@ fn held_pose(model: Model, held: &Held, swing: f32, walked: f32, now: f32, falle
         Model::Hand => (-0.15, Vec3::new(-0.12, 0.12, -0.28)),
         Model::Block(..) => (-0.35, Vec3::new(-0.08, 0.06, -0.16)),
         Model::Chisel(_) | Model::Torch => (-0.45, Vec3::new(-0.08, 0.06, -0.18)),
+        Model::Wheel => (-0.35, Vec3::new(-0.08, 0.06, -0.16)),
         Model::Jar { .. } => (-0.9, Vec3::new(-0.05, 0.16, -0.22)),
         Model::Bucket => (-1.1, Vec3::new(-0.08, 0.04, -0.12)),
     };
@@ -216,6 +336,23 @@ fn preview(
         && sim.held_beast().is_none();
     let (eye, look) = (feed.eye(game.between()), hands.look(sim));
     let mat = hands.material(sim);
+    if active && hands.tool == Tool::Machines {
+        // The voxels are asked in every picture, but drawn again only when they change.
+        let new = work::preview(sim, &hands, &Work::find(&hands.work), look);
+        if view.ghost.take().is_some() || view.machine != new {
+            view.no_preview(&mut scene);
+            if let Some((voxels, ok)) = &new {
+                let mut grids: [Option<(VoxelGrid, Vec3)>; 4] = Default::default();
+                grids[if *ok { 0 } else { 3 }] = plan::grid_of(sim.world().info(), voxels.iter().copied());
+                view.show(&mut scene, grids);
+            }
+            view.machine = new;
+        }
+        return;
+    }
+    if view.machine.is_some() {
+        view.no_preview(&mut scene);
+    }
     let place = match (hands.tool, &hands.stroke, hands.free) {
         _ if !active => None,
         (Tool::Builder, Some(s), _) => Some((s.lo(), s.hi(), hands.shape.mask(s.turn), s.turn)),
@@ -230,9 +367,7 @@ fn preview(
         _ => None,
     };
     let Some((lo, hi, mask, turn)) = place else {
-        view.bands.drain(..).for_each(|b| scene.remove_grid(b.1));
-        view.ghost = None;
-        view.would_fall = (0, 0);
+        view.no_preview(&mut scene);
         return;
     };
     // One block is asked again in every picture; a wall when it changes and four times a second.
@@ -264,31 +399,14 @@ fn preview(
         return;
     }
     view.would_fall = (ghost.levels.iter().filter(|l| **l == SupportView::NOTHING).count(), ghost.levels.len());
-    let grids = band_grids(sim, &ghost);
-    // A band that stays keeps its grid, so nothing blinks.
-    for (n, g) in grids.into_iter().enumerate() {
-        let i = view.bands.iter().position(|b| b.0 == n);
-        match (g, i) {
-            (Some(g), Some(i)) => scene.update_grid(view.bands[i].1, &g),
-            (Some(g), None) => {
-                let h = scene.add_grid(&g, VOXEL_M);
-                scene.set_style(h, GridStyle::Ghost { color: BANDS[n].1, alpha: BANDS[n].2 });
-                view.bands.push((n, h));
-            }
-            (None, Some(i)) => scene.remove_grid(view.bands.remove(i).1),
-            (None, None) => {}
-        }
-    }
-    for b in &view.bands {
-        scene.set_pose(b.1, tp_core::voxel_corner(lo * 4), Quat::IDENTITY);
-    }
+    view.show(&mut scene, band_grids(sim, &ghost));
     view.ghost = Some(ghost);
 }
 
-/// The voxels of the preview, one grid per colour.
-fn band_grids(sim: &Sim, g: &Ghost) -> [Option<VoxelGrid>; 4] {
+/// The voxels of the preview, one grid per colour, and where each lies.
+fn band_grids(sim: &Sim, g: &Ghost) -> [Option<(VoxelGrid, Vec3)>; 4] {
     let size = g.hi - g.lo + 1;
-    let mut out: [Option<VoxelGrid>; 4] = Default::default();
+    let mut out: [Vec<(IVec3, Mat)>; 4] = Default::default();
     let mut i = 0;
     for y in 0..size.y {
         for z in 0..size.z {
@@ -297,31 +415,29 @@ fn band_grids(sim: &Sim, g: &Ghost) -> [Option<VoxelGrid>; 4] {
                 let band = BANDS.iter().position(|b| g.levels[i] <= b.0).unwrap_or(3);
                 i += 1;
                 let new = g.mask & !sim.world().leaf_solid_mask(sim.mats(), g.lo + leaf);
-                if new == 0 {
-                    continue;
-                }
-                let grid = out[band].get_or_insert_with(|| VoxelGrid::for_voxels(size * 4));
                 for b in (0..64).filter(|b| new >> b & 1 == 1) {
-                    grid.set(leaf * 4 + IVec3::new(b & 3, b >> 4, b >> 2 & 3), g.mat);
+                    out[band].push(((g.lo + leaf) * 4 + IVec3::new(b & 3, b >> 4, b >> 2 & 3), g.mat));
                 }
             }
         }
     }
-    out
+    out.map(|voxels| plan::grid_of(sim.world().info(), voxels.into_iter()))
 }
 
-/// All glowing things: at most 64, the drawing takes the nearest 16.
+/// All glowing things, the nearest first. The drawing takes 16 on the island and 64 on the planet.
 fn glows(sim: &Sim, feed: &Feed, eye: Vec3) -> Vec<Glow> {
+    let info = sim.world().info();
     let mut all = Vec::new();
     // One light for every 2 m of fire.
     let mut fires: Vec<IVec3> = sim.burning().iter().map(|v| *v >> 3).collect();
     fires.sort_unstable_by_key(|v| v.to_array());
     fires.dedup();
-    all.extend(fires.iter().map(|f| Glow { at: voxel_center(*f * 8 + 4), color: [1.0, 0.45, 0.12], radius: 7.0 }));
+    all.extend(fires.iter().map(|f| Glow { at: info.center(*f * 8 + 4), color: [1.0, 0.45, 0.12], radius: 7.0 }));
     for id in sim.bodies().ids() {
-        if let Some(v) = sim.bodies().piece(id).and_then(|p| p.burning.first()) {
+        let Some(piece) = sim.bodies().piece(id) else { continue };
+        if let Some(v) = piece.burning.first() {
             let (pos, rot) = sim.bodies().pose(id);
-            all.push(Glow { at: pos + rot * voxel_center(*v), color: [1.0, 0.45, 0.12], radius: 7.0 });
+            all.push(Glow { at: pos + rot * piece.grid.info().center(*v), color: [1.0, 0.45, 0.12], radius: 7.0 });
         }
     }
     all.extend(
@@ -331,8 +447,26 @@ fn glows(sim: &Sim, feed: &Feed, eye: Vec3) -> Vec<Glow> {
     );
     // The nearest first, counted from the edge of their light.
     all.sort_by(|a, b| (a.at.distance(eye) - a.radius).total_cmp(&(b.at.distance(eye) - b.radius)));
-    all.truncate(13);
+    all.truncate(if info.is_planet() { 58 } else { 11 });
     all
+}
+
+/// Where the sun and the moon stand. `None` = the bright day of the first version: building on
+/// the island knows no time.
+pub fn sun_and_moon(sim: &Sim, eye: Vec3, always_day: bool) -> Option<(Vec3, Vec3)> {
+    let (rules, info) = (sim.rules(), sim.world().info());
+    let free = sim.mode() == Mode::Free;
+    if free && !info.is_planet() {
+        return None;
+    }
+    if free && always_day {
+        // High in the sky and a little to one side, wherever he walks.
+        let up = info.up_at(eye);
+        let axis = Vec3::from(rules.numbers.clock.axis).normalize_or(Vec3::Z);
+        let sun = (up * 0.78 + axis.cross(up) * 0.48 + axis * 0.32).normalize_or(up);
+        return Some((sun, -sun));
+    }
+    Some((sim.clock().sun(rules), sim.clock().moon(rules)))
 }
 
 fn light(
@@ -346,14 +480,28 @@ fn light(
     eyes: Query<&Transform, With<Eye>>,
     mut view: ResMut<View>,
     mut scene: ResMut<VoxelScene>,
+    mut crumbs: ResMut<Crumbs>,
 ) {
     let (Some(game), Some(eye)) = (game, eyes.iter().next()) else { return };
     let sim = &game.sim;
     let at = eye.translation;
     let now = time.elapsed_secs();
-    let mut look = scene_look(sim, &feed, at, now);
+    let hand = at + eye.rotation * Vec3::new(0.35, -0.3, -0.6);
+    feed.small_boxes(sim, game.between(), hand, &mut crumbs.boxes);
+    crumbs.boxes.truncate(Crumbs::MOST_BOXES);
+    feed.turn_piles(sim, now, &mut scene);
+    let mut look = scene_look(sim, &feed, at, now, settings.always_day);
+    if !game.started && sim.world().info().is_planet() {
+        // From space: the light comes from the side, so that one sees that it is round.
+        look.sun_dir = eye.rotation * Vec3::new(0.62, 0.42, 0.66).normalize();
+        look.moon_dir = -look.sun_dir;
+    }
     look.glows.extend(juice.flashes().take(2));
-    if game.started && hands.tool == Tool::Torch && flow.page != Page::Title {
+    let torch = hands.tool == Tool::Torch || sim.mode() == Mode::Adventure && sim.adventure().torch;
+    let dark = sun_and_moon(sim, at, settings.always_day)
+        .is_some_and(|s| s.0.dot(sim.world().info().up_at(at)) < 0.12);
+    look.lamp_shadows = settings.lamp_shadows && game.started && (dark || torch);
+    if game.started && torch && flow.page != Page::Title {
         let flicker = 0.85 + 0.1 * (now * 11.0).sin() + 0.05 * (now * 23.0).sin();
         let hand = at + eye.rotation * Vec3::new(0.35, 0.0, -0.5);
         look.glows.push(Glow { at: hand, color: [1.0 * flicker, 0.62 * flicker, 0.3 * flicker], radius: 9.0 });
@@ -370,25 +518,32 @@ fn light(
     };
     look.shake = juice.shake.min(1.0);
     look.resolution = settings.resolution;
+    scene.set_detail(settings.detail);
     scene.set_look(look);
 }
 
 /// Sea, wave and lights of a world, without the things of the player.
-pub fn scene_look(sim: &Sim, feed: &Feed, eye: Vec3, now: f32) -> Look {
+pub fn scene_look(sim: &Sim, feed: &Feed, eye: Vec3, now: f32, always_day: bool) -> Look {
     let mut glows = glows(sim, feed, eye);
-    if let Some(at) = sim.heart_place() {
-        let awake = matches!(sim.goal().heart, HeartState::Awake { .. });
+    for (i, heart) in sim.hearts().iter().enumerate() {
+        let Some(at) = sim.heart_at(i).filter(|at| at.distance(eye) < 120.0) else { continue };
+        let awake = matches!(heart.state, HeartState::Awake { .. });
         let beat = 1.0 + 0.18 * (now * if awake { 4.2 } else { 1.5 }).sin();
         let radius = if awake { 11.0 } else { 6.0 };
         glows.push(Glow { at, color: [1.0 * beat, 0.42 * beat, 0.2 * beat], radius });
     }
-    Look {
-        sea_height: Some(sim.world().info().sea_level as f32 * VOXEL_M).filter(|y| *y > 0.0),
+    let info = sim.world().info();
+    let mut look = Look {
+        sea_height: Some(info.sea_level as f32 * VOXEL_M).filter(|y| *y > 0.0 && !info.is_planet()),
         time: now,
         wave: sim.wave().map(|(center, radius)| Wave { center, radius }),
         glows,
         ..Look::default()
+    };
+    if let Some((sun, moon)) = sun_and_moon(sim, eye, always_day) {
+        (look.sun_dir, look.moon_dir) = (sun, moon);
     }
+    look
 }
 
 /// Where a point of the world is on the screen, from (0, 0) at the top left to (1, 1), and

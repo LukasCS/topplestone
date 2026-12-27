@@ -1,0 +1,61 @@
+-- Light through leaves. Something small watches from a branch.
+song   Under Leaves
+when   day forest
+tempo  84
+beats  4
+end    slow
+
+part tune    = flute/ocarina, loud 0.60, side 0.2, layer tune, room 0.55
+part kalimba = kalimba, loud 0.24, side -0.25, from A3, room 0.35
+part bass    = bass, loud 0.30, from E2, room 0.1
+part wood    = clack, loud 0.40, side 0.5, layer glow, room 0.5
+part shaker  = shaker, loud 0.37, side -0.4, layer glow, room 0.3
+part stones  = stones, loud 0.26, side 0.4, layer glow, room 0.5
+part pad     = choir, loud 0.096, from A3, hearts 1, room 0.6
+part harp    = harp, loud 0.19, side 0.5, from A4, hearts 3, room 0.5
+part drum  = drum, loud 1.43, from C2, layer drums, room 0.4
+part low   = cello, loud 0.57, from E2, layer drums
+part brass = horn, loud 0.47, side 0.2, from E3, layer power, room 0.5
+
+section Intro
+chords | Am7 | D | Am7 | D |
+kalimba /0.5 | 1 4 3 5 4 6 5 3 |
+bass   | .:4 | .:4 | b:4 | b:4 |
+shaker /0.5 | . . x? . . . x . |
+stones | .:4 | . . A4 . | .:4 | . D5 . . |
+
+section A
+chords | Am7 | D | Am7 | D | C | G | Em7 | Em7 |
+tune   | . . E5 D5 | A4:4 | . C5 D5 E5 | D5:3 A4 | G4:2 C5:2 | B4:2 D5:2 | B4 A4 G4 E4 | _:4 |
+kalimba /0.5 | 1 4 3 5 4 6 5 3 |
+bass   | b:3 b? | b:4 |
+wood   | . . . x | .:4 | . . x x? | .:4 |
+shaker /0.5 | . . x? . . . x . |
+stones | .:4 | . . . F#5 | .:4 | .:4 | .:4 | .:4 | .:4 | . B4 E5 . |
+pad    | *:4 |
+harp   | .:4 | . 3 4 5 |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+section B
+chords | C | D | Am7 | Am7 | C | D | Em7 | Em7 |
+tune   | E5:2 G5:2 | F#5:3 D5 | E5 D5 C5 A4 | _:2 .:2 | E5:2 G5:2 | A5:3 F#5 | G5:2 E5 B4 | E5:4 |
+kalimba /0.5 | 1 3 4 5 6 5 4 3 |
+bass   | b:4 |
+wood   | . . . x | .:4 |
+shaker /0.5 | . . x? . . . x . |
+stones | .:4 | .:4 | .:4 | . E5 C5 A4 | .:4 | .:4 | .:4 | . B4 G4 E4 |
+pad    | *:4 |
+harp   | . 3 4 5 | .:4 |
+drum   | x! . x? x | x . x:0.5 x?:0.5 x |
+low    | b:4 |
+brass  | 1+3:4 |
+
+section End
+chords | Am7 | D | Am7 |
+tune   | . . E5 D5 | A4:4 | _:4 |
+kalimba /0.5 | 1 4 3 5 4 6 5 3 | 1 4 3 5 4:2 | 1:4 |
+bass   | b:4 | b:4 | b:4 |
+
+play Intro A B A End

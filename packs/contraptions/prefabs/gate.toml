@@ -1,0 +1,192 @@
+# A stamp. Numbers are voxels (25 cm). y is up. The anchor is put on the ground.
+anchor = [12, 0, 2]
+
+[[box]]
+min = [0, 0, 0]
+size = [4, 18, 4]
+mat = "core:old_stone"
+
+[[box]]
+min = [21, 0, 0]
+size = [4, 18, 4]
+mat = "core:old_stone"
+
+[[box]]
+min = [5, 1, 1]
+size = [7, 1, 1]
+mat = "core:planks"
+
+[[box]]
+min = [13, 1, 1]
+size = [7, 1, 1]
+mat = "core:planks"
+
+[[box]]
+min = [4, 2, 1]
+size = [1, 4, 2]
+mat = "core:dark_stone"
+
+[[box]]
+min = [5, 2, 1]
+size = [7, 1, 1]
+mat = "core:oak_log"
+
+[[box]]
+min = [13, 2, 1]
+size = [7, 1, 1]
+mat = "core:oak_log"
+
+[[box]]
+min = [20, 2, 1]
+size = [1, 4, 2]
+mat = "core:dark_stone"
+
+[[box]]
+min = [5, 3, 1]
+size = [7, 3, 1]
+mat = "core:planks"
+
+[[box]]
+min = [13, 3, 1]
+size = [7, 3, 1]
+mat = "core:planks"
+
+[[box]]
+min = [1, 5, 4]
+size = [1, 2, 1]
+mat = "core:copper"
+
+[[box]]
+min = [5, 6, 1]
+size = [7, 1, 1]
+mat = "core:iron"
+
+[[box]]
+min = [13, 6, 1]
+size = [7, 1, 1]
+mat = "core:iron"
+
+[[box]]
+min = [5, 7, 1]
+size = [7, 4, 1]
+mat = "core:planks"
+
+[[box]]
+min = [13, 7, 1]
+size = [7, 4, 1]
+mat = "core:planks"
+
+[[box]]
+min = [4, 8, 1]
+size = [1, 4, 2]
+mat = "core:dark_stone"
+
+[[box]]
+min = [20, 8, 1]
+size = [1, 4, 2]
+mat = "core:dark_stone"
+
+[[box]]
+min = [5, 11, 1]
+size = [7, 1, 1]
+mat = "core:oak_log"
+
+[[box]]
+min = [13, 11, 1]
+size = [7, 1, 1]
+mat = "core:oak_log"
+
+[[box]]
+min = [5, 12, 1]
+size = [7, 1, 1]
+mat = "core:planks"
+
+[[box]]
+min = [13, 12, 1]
+size = [7, 1, 1]
+mat = "core:planks"
+
+[[box]]
+min = [4, 14, 1]
+size = [17, 4, 2]
+mat = "core:old_stone"
+
+[[box]]
+min = [11, 14, 3]
+size = [3, 3, 1]
+mat = "core:wool_red"
+
+[[box]]
+min = [0, 18, 0]
+size = [4, 1, 4]
+mat = "core:dark_stone"
+
+[[box]]
+min = [21, 18, 0]
+size = [4, 1, 4]
+mat = "core:dark_stone"
+
+[[box]]
+min = [5, 18, 1]
+size = [2, 1, 2]
+mat = "core:old_stone"
+
+[[box]]
+min = [8, 18, 1]
+size = [2, 1, 2]
+mat = "core:old_stone"
+
+[[box]]
+min = [11, 18, 1]
+size = [2, 1, 2]
+mat = "core:old_stone"
+
+[[box]]
+min = [14, 18, 1]
+size = [2, 1, 2]
+mat = "core:old_stone"
+
+[[box]]
+min = [17, 18, 1]
+size = [2, 1, 2]
+mat = "core:old_stone"
+
+[[box]]
+min = [0, 19, 0]
+size = [1, 1, 1]
+mat = "core:old_stone"
+
+[[box]]
+min = [3, 19, 0]
+size = [1, 1, 1]
+mat = "core:old_stone"
+
+[[box]]
+min = [21, 19, 0]
+size = [1, 1, 1]
+mat = "core:old_stone"
+
+[[box]]
+min = [24, 19, 0]
+size = [1, 1, 1]
+mat = "core:old_stone"
+
+[[box]]
+min = [0, 19, 3]
+size = [1, 1, 1]
+mat = "core:old_stone"
+
+[[box]]
+min = [3, 19, 3]
+size = [1, 1, 1]
+mat = "core:old_stone"
+
+[[box]]
+min = [21, 19, 3]
+size = [1, 1, 1]
+mat = "core:old_stone"
+
+[[box]]
+min = [24, 19, 3]
+size = [1, 1, 1]
+mat = "core:old_stone"

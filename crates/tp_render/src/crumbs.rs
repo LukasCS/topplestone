@@ -30,6 +30,39 @@ pub struct Burst {
     pub speed: f32,
 }
 
+/// A small box that stands or moves where the game says: a bit of a rope, a wheel, a stone in
+/// the air. It is drawn like a crumb, but it stays until [`Crumbs::boxes`] changes.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct SmallBox {
+    /// Its middle, in metres.
+    pub at: Vec3,
+    pub turn: Quat,
+    /// Whole edges in metres, at most 4 m each.
+    pub size: Vec3,
+    pub color: [u8; 3],
+    /// 0 = lit by the sun, 1 = shines by itself.
+    pub glow: f32,
+}
+
+impl SmallBox {
+    /// Eight words. The last one tells the shader that this is a box and not a crumb.
+    fn words(&self) -> [u32; CRUMB_WORDS as usize] {
+        let at = self.at / VOXEL_M;
+        let edge = |v: f32| ((v / 4.0 * 1023.0).round() as u32).clamp(1, 1023);
+        let q = self.turn.normalize().to_array().map(|v| (v * 127.0).round() as i8 as u8);
+        [
+            at.x.to_bits(),
+            at.y.to_bits(),
+            at.z.to_bits(),
+            edge(self.size.x) | edge(self.size.y) << 10 | edge(self.size.z) << 20,
+            u32::from_le_bytes([self.color[0], self.color[1], self.color[2], 255]),
+            u32::from_le_bytes(q),
+            self.glow.to_bits(),
+            1,
+        ]
+    }
+}
+
 struct Crumb {
     kind: CrumbKind,
     at: Vec3,
@@ -75,6 +108,9 @@ impl CrumbKind {
 /// browser); new ones then replace the oldest.
 #[derive(Resource, Default)]
 pub struct Crumbs {
+    /// Boxes to draw in every picture. The caller fills the list anew when something moved.
+    /// Of too many only the first [`Crumbs::MOST_BOXES`] are drawn.
+    pub boxes: Vec<SmallBox>,
     waiting: Vec<Burst>,
     live: Vec<Crumb>,
     made: i32,
@@ -83,6 +119,9 @@ pub struct Crumbs {
 
 impl Crumbs {
     pub const MAX: usize = if cfg!(target_arch = "wasm32") { 1_024 } else { MAX_CRUMBS as usize };
+
+    /// The rest is kept free for crumbs that fly.
+    pub const MOST_BOXES: usize = Self::MAX / 4 * 3;
 
     pub fn burst(&mut self, b: Burst) {
         self.waiting.push(b);
@@ -122,12 +161,12 @@ impl Crumbs {
 
     fn step(&mut self, scene: &VoxelScene, dt: f32) {
         for b in std::mem::take(&mut self.waiting) {
-            self.start(b, -scene.down(b.at));
+            self.start(b, scene.up(b.at));
         }
         for c in &mut self.live {
             let way = c.kind.way();
             c.age += dt;
-            c.speed += scene.down(c.at) * way.weight * dt;
+            c.speed -= scene.up(c.at) * way.weight * dt;
             c.speed *= (1.0 - way.drag * dt).max(0.0);
             c.angle += c.spin * dt;
             // Started inside something that was not broken: do not show it.
@@ -158,16 +197,23 @@ impl Crumbs {
             c.spin *= 0.6;
         }
         self.live.retain(|c| c.age < c.life);
-        let extra = self.live.len().saturating_sub(Self::MAX);
+        let room = Self::MAX - self.boxes.len().min(Self::MOST_BOXES);
+        let extra = self.live.len().saturating_sub(room);
         self.live.drain(..extra);
     }
 
     /// Eight words for each crumb, in the layout of the shader.
     fn words(&mut self) -> Vec<u32> {
-        let count = self.live.len().max(self.drawn);
-        self.drawn = self.live.len();
+        let boxes = self.boxes.len().min(Self::MOST_BOXES);
+        let all = boxes + self.live.len();
+        let count = all.max(self.drawn);
+        self.drawn = all;
         let mut out = vec![0u32; count * CRUMB_WORDS as usize];
-        for (c, w) in self.live.iter().zip(out.as_chunks_mut::<{ CRUMB_WORDS as usize }>().0) {
+        let places = out.as_chunks_mut::<{ CRUMB_WORDS as usize }>().0;
+        for (b, w) in self.boxes.iter().zip(places[..boxes].iter_mut()) {
+            *w = b.words();
+        }
+        for (c, w) in self.live.iter().zip(places[boxes..].iter_mut()) {
             let way = c.kind.way();
             let x = c.age / c.life;
             // Puffs grow first; all shrink away at the end instead of blinking out.
@@ -199,12 +245,13 @@ pub(crate) fn fly(
     mut scene: ResMut<VoxelScene>,
     mut mesh: Query<&mut Visibility, With<CrumbMesh>>,
 ) {
-    if crumbs.live.is_empty() && crumbs.waiting.is_empty() && crumbs.drawn == 0 {
+    if crumbs.live.is_empty() && crumbs.waiting.is_empty() && crumbs.boxes.is_empty() && crumbs.drawn == 0 {
         return;
     }
     crumbs.step(&scene, time.delta_secs().min(0.05));
     scene.crumbs = crumbs.words();
-    let seen = if crumbs.live.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+    let nothing = crumbs.live.is_empty() && crumbs.boxes.is_empty();
+    let seen = if nothing { Visibility::Hidden } else { Visibility::Inherited };
     for mut v in &mut mesh {
         v.set_if_neq(seen);
     }
@@ -235,5 +282,16 @@ mod tests {
         assert_eq!(crumbs.count(), 0);
         crumbs.drawn = 5;
         assert!(crumbs.words().iter().all(|&w| w == 0), "the last picture clears the old ones");
+        // Boxes stay, and crumbs leave them their places.
+        let one = SmallBox { at, turn: Quat::IDENTITY, size: Vec3::splat(0.5), color: [9; 3], glow: 0.0 };
+        crumbs.boxes = vec![one; Crumbs::MAX];
+        for _ in 0..9 {
+            crumbs.burst(Burst { kind: CrumbKind::Dust, at, radius: 0.5, color: [90; 3], count: 400, speed: 1.0 });
+        }
+        crumbs.step(&scene, 1.0 / 60.0);
+        let words = crumbs.words();
+        assert_eq!(words.len(), Crumbs::MAX * CRUMB_WORDS as usize);
+        assert_eq!(words.chunks(CRUMB_WORDS as usize).filter(|w| w[7] == 1).count(), Crumbs::MOST_BOXES);
+        assert_eq!((words[3] & 1023, words[5] >> 24), (128, 127), "edge and turn");
     }
 }

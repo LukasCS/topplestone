@@ -35,10 +35,10 @@
     <h1>Topplestone</h1>
     <p class="line">Topple theirs. Raise yours.</p>
     <div id="hello">
-      <p>An island where everything breaks and falls, and where everything can be built with.</p>
+      <p>A small round planet where everything breaks and falls, and where everything can be built with.</p>
       <p>You need a keyboard and a mouse. The game takes the mouse while you play; Esc gives it back.</p>
       <button id="start">Start</button>
-      <p class="small">This version cannot save: when you close the page, your island is gone. The island is smaller
+      <p class="small">This version cannot save: when you close the page, your world is gone. The planet is smaller
         than in the desktop version.</p>
     </div>
     <div id="wait" hidden>
@@ -108,7 +108,7 @@
     try {
       const [game, code] = await Promise.all([import("./pkg/tp_game.js"), load("./pkg/tp_game_bg.wasm")]);
       $("done").style.width = "100%";
-      $("step").textContent = "Making the island ... The first visit takes some seconds longer.";
+      $("step").textContent = "Making the planet ... The first visit takes some seconds longer.";
       // Let the browser draw these words before the work begins.
       await new Promise((go) => setTimeout(go, 60));
       running = true;
